@@ -1,11 +1,8 @@
-
-
 use std::path::PathBuf;
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
-    pub start:  usize,
+    pub start: usize,
     pub end: usize,
 }
 
@@ -20,13 +17,11 @@ impl Span {
     }
 }
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
     pub line: usize,
     pub column: usize,
 }
-
 
 #[derive(Debug, Clone)]
 pub struct SourceFile {
@@ -34,7 +29,6 @@ pub struct SourceFile {
     text: String,
     line_starts: Vec<usize>,
 }
-
 
 impl SourceFile {
     pub fn new(path: PathBuf, text: String) -> Self {
@@ -87,7 +81,6 @@ impl SourceFile {
             })
     }
 
-
     pub fn position(&self, offset: usize) -> Position {
         let line_index = self.line_starts.partition_point(|&start| start <= offset) - 1;
         let line_start = self.line_starts[line_index];
@@ -98,7 +91,6 @@ impl SourceFile {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -127,6 +119,43 @@ mod tests {
         assert_eq!(line_texts("a\r"), ["a\r"]);
     }
 
-    
-}
+    #[test]
+    fn final_newline_does_not_add_a_line() {
+        assert_eq!(make("").line_count(), 0);
+        assert_eq!(make("a").line_count(), 1);
+        assert_eq!(make("a\n").line_count(), 1);
+        assert_eq!(make("a\n\n").line_count(), 2);
+        assert_eq!(make("\n").line_count(), 1);
+    }
 
+    #[test]
+    fn only_terminators_lie_between_lines() {
+        let source = make("a\r\n\nb\r\nc\n");
+        let spans: Vec<Span> = source.lines().collect();
+        assert_eq!(spans.len(), 4);
+        for pair in spans.windows(2) {
+            let gap = source.slice(Span::new(pair[0].end, pair[1].start));
+            assert!(gap == "\n" || gap == "\r\n", "unexpected gap {gap:?}");
+        }
+    }
+
+    #[test]
+    fn position_counts_scalar_values_not_bytes() {
+        let source = make("aé\nb");
+        assert_eq!(source.position(3), Position { line: 1, column: 3 });
+        assert_eq!(source.position(4), Position { line: 2, column: 1 });
+    }
+
+    #[test]
+    fn position_treats_crlf_as_one_terminator() {
+        let source = make("ab\r\ncd");
+        assert_eq!(source.position(2), Position { line: 1, column: 3 });
+        assert_eq!(source.position(4), Position { line: 2, column: 1 });
+        assert_eq!(source.position(6), Position { line: 2, column: 3 });
+    }
+
+    #[test]
+    fn position_after_final_newline_starts_a_new_line() {
+        assert_eq!(make("a\n").position(2), Position { line: 2, column: 1 });
+    }
+}
