@@ -1,10 +1,16 @@
+//! The document and its block structure.
+
 use crate::diagnostics::Diagnostic;
-use crate::elements::{Action, Character, DialogueText, Parenthetical, SceneHeading, Transition};
+use crate::elements::{
+    Action, Character, DialogueText, Inlines, PageBreak, Parenthetical, SceneHeading, Synopsis,
+    Transition, Unknown,
+};
 use crate::source::{SourceFile, Span};
 
 #[derive(Debug, Clone)]
 pub struct Document {
     pub source: SourceFile,
+    pub title_page: Option<TitlePage>,
     pub blocks: Vec<Block>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -15,6 +21,9 @@ pub enum Block {
     Action(Action),
     Transition(Transition),
     Dialogue(DialogueBlock),
+    Section(Section),
+    Synopsis(Synopsis),
+    PageBreak(PageBreak),
 }
 
 impl Block {
@@ -24,8 +33,25 @@ impl Block {
             Block::Action(block) => block.span,
             Block::Transition(block) => block.span,
             Block::Dialogue(block) => block.span,
+            Block::Section(block) => block.span,
+            Block::Synopsis(block) => block.span,
+            Block::PageBreak(block) => block.span,
         }
     }
+}
+
+/// A section heading and everything up to the next section of the same or a
+/// shallower level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// The number of leading `#` characters.
+    pub level: usize,
+    pub heading: Inlines,
+    /// The heading line only.
+    pub heading_span: Span,
+    pub children: Vec<Block>,
+    /// The heading through the end of the last child.
+    pub span: Span,
 }
 
 /// A character cue followed by its parentheticals and dialogue, in source order.
@@ -40,4 +66,29 @@ pub struct DialogueBlock {
 pub enum DialogueItem {
     Parenthetical(Parenthetical),
     Dialogue(DialogueText),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitlePage {
+    pub entries: Vec<TitleEntry>,
+    /// Lines of the title page that fit neither a key nor a value.
+    pub unrecognized: Vec<Unknown>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleEntry {
+    /// The key as written, for example `Draft date`.
+    pub key: String,
+    pub key_span: Span,
+    /// One value per line, whether inline or indented.
+    pub values: Vec<TitleValue>,
+    /// The key through the end of the last value.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleValue {
+    pub content: Inlines,
+    pub span: Span,
 }

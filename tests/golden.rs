@@ -27,3 +27,8 @@ fn check(name: &str) {
 fn stage2_core_elements() {
     check("stage2");
 }
+
+#[test]
+fn stage3_structure() {
+    check("stage3");
+}

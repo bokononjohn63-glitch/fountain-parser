@@ -11,8 +11,12 @@ impl Paragraph {
     }
 
     pub fn span(&self) -> Span {
-        Span::new(self.lines[0].start, self.lines[self.lines.len() - 1].end)
+        lines_span(&self.lines)
     }
+}
+
+pub fn lines_span(lines: &[Span]) -> Span {
+    Span::new(lines[0].start, lines[lines.len() - 1].end)
 }
 
 pub fn split_paragraphs(source: &SourceFile) -> Vec<Paragraph> {

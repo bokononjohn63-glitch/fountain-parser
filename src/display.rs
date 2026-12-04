@@ -1,7 +1,9 @@
+//! Human-readable terminal rendering of a parsed document.
+
 use std::fmt::Write as _;
 
 use crate::diagnostics::Severity;
-use crate::document::{Block, DialogueBlock, DialogueItem, Document};
+use crate::document::{Block, DialogueBlock, DialogueItem, Document, Section, TitlePage};
 use crate::elements::{Inline, plain_text};
 use crate::source::{SourceFile, Span};
 
@@ -36,12 +38,41 @@ impl Renderer<'_> {
         self.node(depth, label, span, Some(text.as_str()));
     }
 
+    fn title_page(&mut self, depth: usize, page: &TitlePage) {
+        self.node(depth, "TitlePage", page.span, None);
+        for entry in &page.entries {
+            self.node(
+                depth + 1,
+                "TitleEntry",
+                entry.span,
+                Some(entry.key.as_str()),
+            );
+            for value in &entry.values {
+                self.text_node(depth + 2, "Value", value.span, &value.content);
+            }
+        }
+        for unknown in &page.unrecognized {
+            self.node(depth + 1, "Unknown", unknown.span, None);
+        }
+    }
+
     fn block(&mut self, depth: usize, block: &Block) {
         match block {
             Block::SceneHeading(b) => self.text_node(depth, "SceneHeading", b.span, &b.content),
             Block::Action(b) => self.text_node(depth, "Action", b.span, &b.content),
             Block::Transition(b) => self.text_node(depth, "Transition", b.span, &b.content),
             Block::Dialogue(b) => self.dialogue(depth, b),
+            Block::Section(b) => self.section(depth, b),
+            Block::Synopsis(b) => self.text_node(depth, "Synopsis", b.span, &b.content),
+            Block::PageBreak(b) => self.node(depth, "PageBreak", b.span, None),
+        }
+    }
+
+    fn section(&mut self, depth: usize, section: &Section) {
+        let label = format!("Section({})", section.level);
+        self.text_node(depth, &label, section.span, &section.heading);
+        for child in &section.children {
+            self.block(depth + 1, child);
         }
     }
 
@@ -75,6 +106,17 @@ impl Renderer<'_> {
     }
 }
 
+/// Counts blocks at every nesting level.
+fn count_blocks(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Section(section) => 1 + count_blocks(&section.children),
+            _ => 1,
+        })
+        .sum()
+}
+
 /// Renders file information, the document tree, diagnostics and a summary.
 pub fn render(document: &Document) -> String {
     let source = &document.source;
@@ -86,6 +128,11 @@ pub fn render(document: &Document) -> String {
     let _ = writeln!(renderer.out, "file: {}", source.path().display());
     let _ = writeln!(renderer.out, "bytes: {}", source.text().len());
     let _ = writeln!(renderer.out, "lines: {}", source.line_count());
+
+    if let Some(page) = &document.title_page {
+        renderer.out.push('\n');
+        renderer.title_page(0, page);
+    }
 
     renderer.out.push_str("\nDocument\n");
     for block in &document.blocks {
@@ -119,7 +166,7 @@ pub fn render(document: &Document) -> String {
     let _ = writeln!(
         renderer.out,
         "\nSummary: blocks={} errors={} warnings={}",
-        document.blocks.len(),
+        count_blocks(&document.blocks),
         count(Severity::Error),
         count(Severity::Warning)
     );
