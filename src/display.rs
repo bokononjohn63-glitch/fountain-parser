@@ -1,0 +1,127 @@
+use std::fmt::Write as _;
+
+use crate::diagnostics::Severity;
+use crate::document::{Block, DialogueBlock, DialogueItem, Document};
+use crate::elements::{Inline, plain_text};
+use crate::source::{SourceFile, Span};
+
+/// Renders `line:column-line:column`. The end is exclusive.
+fn range(source: &SourceFile, span: Span) -> String {
+    let start = source.position(span.start);
+    let end = source.position(span.end);
+    format!(
+        "{}:{}-{}:{}",
+        start.line, start.column, end.line, end.column
+    )
+}
+
+struct Renderer<'a> {
+    source: &'a SourceFile,
+    out: String,
+}
+
+impl Renderer<'_> {
+    fn node(&mut self, depth: usize, label: &str, span: Span, text: Option<&str>) {
+        let indent = "  ".repeat(depth);
+        let location = range(self.source, span);
+        let _ = write!(self.out, "{indent}{label} {location}");
+        if let Some(text) = text {
+            let _ = write!(self.out, " {text:?}");
+        }
+        self.out.push('\n');
+    }
+
+    fn text_node(&mut self, depth: usize, label: &str, span: Span, content: &[Inline]) {
+        let text = plain_text(content);
+        self.node(depth, label, span, Some(text.as_str()));
+    }
+
+    fn block(&mut self, depth: usize, block: &Block) {
+        match block {
+            Block::SceneHeading(b) => self.text_node(depth, "SceneHeading", b.span, &b.content),
+            Block::Action(b) => self.text_node(depth, "Action", b.span, &b.content),
+            Block::Transition(b) => self.text_node(depth, "Transition", b.span, &b.content),
+            Block::Dialogue(b) => self.dialogue(depth, b),
+        }
+    }
+
+    fn dialogue(&mut self, depth: usize, block: &DialogueBlock) {
+        self.node(depth, "DialogueBlock", block.span, None);
+        let character = &block.character;
+        self.node(
+            depth + 1,
+            "Character",
+            character.span,
+            Some(character.name.as_str()),
+        );
+        for extension in &character.extensions {
+            self.node(
+                depth + 2,
+                "Extension",
+                extension.span,
+                Some(extension.text.as_str()),
+            );
+        }
+        for item in &block.body {
+            match item {
+                DialogueItem::Parenthetical(p) => {
+                    self.text_node(depth + 1, "Parenthetical", p.span, &p.content);
+                }
+                DialogueItem::Dialogue(d) => {
+                    self.text_node(depth + 1, "Dialogue", d.span, &d.content);
+                }
+            }
+        }
+    }
+}
+
+/// Renders file information, the document tree, diagnostics and a summary.
+pub fn render(document: &Document) -> String {
+    let source = &document.source;
+    let mut renderer = Renderer {
+        source,
+        out: String::new(),
+    };
+
+    let _ = writeln!(renderer.out, "file: {}", source.path().display());
+    let _ = writeln!(renderer.out, "bytes: {}", source.text().len());
+    let _ = writeln!(renderer.out, "lines: {}", source.line_count());
+
+    renderer.out.push_str("\nDocument\n");
+    for block in &document.blocks {
+        renderer.block(1, block);
+    }
+
+    let _ = writeln!(
+        renderer.out,
+        "\nDiagnostics ({})",
+        document.diagnostics.len()
+    );
+    for diagnostic in &document.diagnostics {
+        let location = range(source, diagnostic.span);
+        let _ = writeln!(
+            renderer.out,
+            "  {} ({}) {}: {}",
+            diagnostic.severity.as_str(),
+            diagnostic.kind.as_str(),
+            location,
+            diagnostic.message
+        );
+    }
+
+    let count = |severity: Severity| {
+        document
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == severity)
+            .count()
+    };
+    let _ = writeln!(
+        renderer.out,
+        "\nSummary: blocks={} errors={} warnings={}",
+        document.blocks.len(),
+        count(Severity::Error),
+        count(Severity::Warning)
+    );
+    renderer.out
+}

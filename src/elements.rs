@@ -1,0 +1,89 @@
+use crate::source::Span;
+
+/// Inline emphasis state of one text run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+/// A run of text sharing one style.
+///
+/// `text` holds the content exactly as written in the source for now.
+/// `span` is the source range the run came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextRun {
+    pub text: String,
+    pub style: Style,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inline {
+    Text(TextRun),
+    /// The line terminator between two lines of one element.
+    LineBreak(Span),
+}
+
+pub type Inlines = Vec<Inline>;
+
+/// Normalized text of an inline sequence, with line breaks as `\n`.
+pub fn plain_text(inlines: &[Inline]) -> String {
+    let mut text = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(run) => text.push_str(&run.text),
+            Inline::LineBreak(_) => text.push('\n'),
+        }
+    }
+    text
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneHeading {
+    pub content: Inlines,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    pub content: Inlines,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transition {
+    pub content: Inlines,
+    pub span: Span,
+}
+
+/// A parenthesized character extension such as `(V.O.)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extension {
+    /// The text between the parentheses.
+    pub text: String,
+    /// The range including the parentheses.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Character {
+    /// The name only, without extensions.
+    pub name: String,
+    pub extensions: Vec<Extension>,
+    /// The whole cue line.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parenthetical {
+    pub content: Inlines,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogueText {
+    pub content: Inlines,
+    pub span: Span,
+}

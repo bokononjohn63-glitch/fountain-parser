@@ -1,0 +1,23 @@
+file: tests/fixtures/stage2.fountain
+bytes: 211
+lines: 19
+
+Document
+  SceneHeading 1:1-1:17 "INT. HOUSE - DAY"
+  Action 3:1-4:22 "MOM sits at the table.\nShe does not look up."
+  DialogueBlock 6:1-9:27
+    Character 6:1-6:11 "MOM"
+      Extension 6:5-6:11 "V.O."
+    Parenthetical 7:1-7:9 "(softly)"
+    Dialogue 8:1-9:27 "You came back.\nI never thought you would."
+  DialogueBlock 11:1-12:7
+    Character 11:1-11:4 "DAD"
+    Dialogue 12:1-12:7 "Hello."
+  Transition 14:1-14:8 "CUT TO:"
+  Action 16:1-17:15 "EXT. GARDEN - NIGHT\nIt is raining."
+  Action 19:1-19:8 "THE END"
+
+Diagnostics (1)
+  warning (ambiguous) 16:1-16:20: line looks like a scene heading but is not followed by a blank line; treated as action
+
+Summary: blocks=7 errors=0 warnings=1

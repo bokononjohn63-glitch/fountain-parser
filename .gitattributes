@@ -1,5 +1,8 @@
 
 
+
 * text=auto
 *.fountain -text
+*.expected -text
+
 
