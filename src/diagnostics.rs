@@ -1,8 +1,4 @@
-
-
-
 use crate::source::Span;
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -14,7 +10,7 @@ impl Severity {
     pub fn as_str(self) -> &'static str {
         match self {
             Severity::Error => "error",
-            Severity::Warning => "warning"
+            Severity::Warning => "warning",
         }
     }
 }
@@ -30,8 +26,19 @@ pub enum DiagnosticKind {
 }
 
 impl DiagnosticKind {
-    pub fn as_str(self) -> 
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DiagnosticKind::Malformed => "malformed",
+            DiagnosticKind::Incomplete => "incomplete",
+            DiagnosticKind::Ambiguous => "ambiguous",
+        }
+    }
 }
 
-
-
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub kind: DiagnosticKind,
+    pub message: String,
+    pub span: Span,
+}
