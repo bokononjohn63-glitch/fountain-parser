@@ -61,6 +61,7 @@ Paste this as the first message of a new chat. Then ask for the Stage 4 plan.
 - Extra blank lines are not AST nodes. They are derivable from gaps between spans.
 - Testing: golden files for whole fixtures plus assertions for spans, diagnostics and preservation. Output is a tree with line:col ranges. Exit code 1 only for Error diagnostics.
 - Implementation order: (1) done, (2) done, (3) done, (4) notes, boneyard, inline emphasis, (5) dual dialogue, scene numbers, forced elements, lyrics, centered.
+- Title block below a leading section or synopsis line (Q5C): stays Action, because the spec says the title page is "always the first thing". The parser adds an Ambiguous Warning when the first paragraph, after leading `#`, `=` or `===` lines, would parse as a title page. Nothing else triggers it.
 
 ## Assumptions (my defaults where the spec is silent)
 - Classification ignores leading spaces/tabs (spec: Indenting) and trailing whitespace, except a transition must end exactly in `TO:`.
@@ -81,12 +82,13 @@ Paste this as the first message of a new chat. Then ask for the Stage 4 plan.
 - Parses with exit code 0.
 - It starts with a `# Title` section line directly above the title keys (`Title:`, indented title, `Draft Date:`), with no blank line between. Today the title block is parsed as Action. See Open question 1.
 - It uses `> FADE IN:` (forced transition), `#1#` scene numbers in headings, `_**...**_` emphasis. All are still plain text until stages 4 and 5.
-- Not yet seen: the diagnostics count, the summary line, and how many Ambiguous warnings the strict heading rule produces.
+- Diagnostics: 0. Summary: `blocks=2435 errors=0 warnings=0`. No heading-without-blank-line cases and no `Unknown` lines in 6,776 lines.
 
 ## Open questions
-1. Title block below a leading section line. Options: (a) keep strict, so it stays Action with no warning; (b) allow the title page after leading section/synopsis lines, because the spec says they are invisible in output (a documented deviation); (c) keep strict, but add an Ambiguous warning. Default: (b).
+- None.
 
 ## Next steps
+- Stage 4, step 0: implement the Q5C warning in `parse()`. Add a unit test. Do not change any golden file.
 - Stage 4a: boneyard and notes. A pre-scan finds boneyards. The paragraph splitter must become boneyard-aware. Add `Inline::Note`, `Inline::Boneyard` and block-level `Note`/`Boneyard` variants. A standalone note paragraph is a block, and classification looks at the real blank lines in the source.
 - Stage 4b: inline emphasis, escapes (an escaped char is its own run), normalized run text, tab expansion for Action.
 - Stage 5: dual dialogue, scene numbers, forced elements (`.`, `!`, `@`, `>`), lyrics, centered text.
