@@ -32,3 +32,8 @@ fn stage2_core_elements() {
 fn stage3_structure() {
     check("stage3");
 }
+
+#[test]
+fn stage4a_notes_and_boneyard() {
+    check("stage4a");
+}

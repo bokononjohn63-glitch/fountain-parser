@@ -2,10 +2,12 @@
 
 #![forbid(unsafe_code)]
 
+mod boneyard;
 pub mod diagnostics;
 pub mod display;
 pub mod document;
 pub mod elements;
+mod inline;
 pub mod paragraph;
 pub mod parser;
 pub mod source;

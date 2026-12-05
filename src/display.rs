@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::diagnostics::Severity;
 use crate::document::{Block, DialogueBlock, DialogueItem, Document, Section, TitlePage};
-use crate::elements::{Inline, plain_text};
+use crate::elements::Inline;
 use crate::source::{SourceFile, Span};
 
 /// Renders `line:column-line:column`. The end is exclusive.
@@ -15,6 +15,21 @@ fn range(source: &SourceFile, span: Span) -> String {
         "{}:{}-{}:{}",
         start.line, start.column, end.line, end.column
     )
+}
+
+/// Text of an inline sequence for the tree. Notes and boneyards appear as
+/// written, so the tree shows everything in the source.
+fn display_text(source: &SourceFile, content: &[Inline]) -> String {
+    let mut text = String::new();
+    for inline in content {
+        match inline {
+            Inline::Text(run) => text.push_str(&run.text),
+            Inline::LineBreak(_) => text.push('\n'),
+            Inline::Note(note) => text.push_str(source.slice(note.span)),
+            Inline::Boneyard(span) => text.push_str(source.slice(*span)),
+        }
+    }
+    text
 }
 
 struct Renderer<'a> {
@@ -34,7 +49,7 @@ impl Renderer<'_> {
     }
 
     fn text_node(&mut self, depth: usize, label: &str, span: Span, content: &[Inline]) {
-        let text = plain_text(content);
+        let text = display_text(self.source, content);
         self.node(depth, label, span, Some(text.as_str()));
     }
 
@@ -65,6 +80,8 @@ impl Renderer<'_> {
             Block::Section(b) => self.section(depth, b),
             Block::Synopsis(b) => self.text_node(depth, "Synopsis", b.span, &b.content),
             Block::PageBreak(b) => self.node(depth, "PageBreak", b.span, None),
+            Block::Note(b) => self.node(depth, "Note", b.span, Some(b.text.as_str())),
+            Block::Boneyard(b) => self.node(depth, "Boneyard", b.span, None),
         }
     }
 

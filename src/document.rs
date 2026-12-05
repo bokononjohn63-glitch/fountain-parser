@@ -2,8 +2,8 @@
 
 use crate::diagnostics::Diagnostic;
 use crate::elements::{
-    Action, Character, DialogueText, Inlines, PageBreak, Parenthetical, SceneHeading, Synopsis,
-    Transition, Unknown,
+    Action, Boneyard, Character, DialogueText, Inlines, Note, PageBreak, Parenthetical,
+    SceneHeading, Synopsis, Transition, Unknown,
 };
 use crate::source::{SourceFile, Span};
 
@@ -24,6 +24,8 @@ pub enum Block {
     Section(Section),
     Synopsis(Synopsis),
     PageBreak(PageBreak),
+    Note(Note),
+    Boneyard(Boneyard),
 }
 
 impl Block {
@@ -36,6 +38,8 @@ impl Block {
             Block::Section(block) => block.span,
             Block::Synopsis(block) => block.span,
             Block::PageBreak(block) => block.span,
+            Block::Note(block) => block.span,
+            Block::Boneyard(block) => block.span,
         }
     }
 }

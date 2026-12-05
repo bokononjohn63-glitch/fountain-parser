@@ -24,20 +24,41 @@ pub enum Inline {
     Text(TextRun),
     /// The line terminator between two lines of one element.
     LineBreak(Span),
+    /// An editorial note, `[[...]]`.
+    Note(Note),
+    /// A boneyard, `/* ... */`, markers included. Ignored in output.
+    Boneyard(Span),
 }
 
 pub type Inlines = Vec<Inline>;
 
 /// Normalized text of an inline sequence, with line breaks as `\n`.
+/// Notes and boneyards are left out.
 pub fn plain_text(inlines: &[Inline]) -> String {
     let mut text = String::new();
     for inline in inlines {
         match inline {
             Inline::Text(run) => text.push_str(&run.text),
             Inline::LineBreak(_) => text.push('\n'),
+            Inline::Note(_) | Inline::Boneyard(_) => {}
         }
     }
     text
+}
+
+/// An editorial note, as written in the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// The text between `[[` and `]]`, as written.
+    pub text: String,
+    /// The range including the brackets.
+    pub span: Span,
+}
+
+/// A boneyard that fills whole lines on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boneyard {
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
