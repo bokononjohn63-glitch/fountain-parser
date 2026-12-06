@@ -27,3 +27,18 @@ fn check(name: &str) {
 fn stage2_core_elements() {
     check("stage2");
 }
+
+#[test]
+fn stage3_structure() {
+    check("stage3");
+}
+
+#[test]
+fn stage4a_notes_and_boneyard() {
+    check("stage4a");
+}
+
+#[test]
+fn stage4b_emphasis() {
+    check("stage4b");
+}

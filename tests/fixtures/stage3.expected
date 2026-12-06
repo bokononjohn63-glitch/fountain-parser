@@ -1,0 +1,35 @@
+file: tests/fixtures/stage3.fountain
+bytes: 340
+lines: 29
+
+TitlePage 1:1-9:18
+  TitleEntry 1:1-3:17 "Title"
+    Value 2:5-2:18 "BRICK & STEEL"
+    Value 3:5-3:17 "FULL RETIRED"
+  TitleEntry 4:1-4:19 "Credit"
+    Value 4:9-4:19 "Written by"
+  TitleEntry 5:1-5:22 "Author"
+    Value 5:9-5:22 "Stu Maschwitz"
+  TitleEntry 6:1-6:22 "Draft date"
+    Value 6:13-6:22 "1/20/2012"
+  TitleEntry 7:1-9:18 "Contact"
+    Value 8:4-8:26 "Next Level Productions"
+    Value 9:2-9:18 "1588 Mission Dr."
+
+Document
+  Section(1) 11:1-25:7 "ACT ONE"
+    Synopsis 13:1-13:25 "Set up the characters."
+    SceneHeading 14:1-14:17 "INT. HOUSE - DAY"
+    Action 16:1-16:23 "MOM sits at the table."
+    PageBreak 18:1-18:4
+    Section(2) 20:1-25:7 "SEQUENCE TWO"
+      SceneHeading 22:1-22:20 "EXT. GARDEN - NIGHT"
+      DialogueBlock 24:1-25:7
+        Character 24:1-24:4 "BOB"
+        Dialogue 25:1-25:7 "Hello."
+  Section(1) 27:1-29:8 "ACT TWO"
+    Action 29:1-29:8 "THE END"
+
+Diagnostics (0)
+
+Summary: blocks=10 errors=0 warnings=0

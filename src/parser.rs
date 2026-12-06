@@ -1,41 +1,244 @@
+//! Block classification.
+//!
+//! Source text is split into paragraphs (see `paragraph`). A line that holds
+//! only boneyards counts as blank and becomes a boneyard block. A document's
+//! first paragraph may be a title page. Within every other paragraph, leading
+//! section, synopsis and page break lines are peeled off as blocks of their
+//! own. A paragraph that holds only notes becomes one note block per note.
+//! The rest of the paragraph is classified by its first line.
+//!
+//! Leading spaces and tabs are ignored when classifying and are left out of
+//! the text of every element except Action, which keeps them. Trailing
+//! whitespace is ignored when classifying, except that a transition must end
+//! exactly in `TO:`. Classification reads the raw line, including any notes
+//! and boneyards on it.
+
+use crate::boneyard::unterminated;
 use crate::diagnostics::{Diagnostic, DiagnosticKind, Severity};
-use crate::document::{Block, DialogueBlock, DialogueItem, Document};
+use crate::document::{Block, DialogueBlock, DialogueItem, Document, Section};
 use crate::elements::{
-    Action, Character, DialogueText, Extension, Inline, Inlines, Parenthetical, SceneHeading,
-    Style, TextRun, Transition,
+    Action, Boneyard, Character, DialogueText, Extension, Inline, Inlines, Note, PageBreak,
+    Parenthetical, SceneHeading, Synopsis, Transition, raw_inlines,
 };
-use crate::paragraph::{Paragraph, split_paragraphs};
+use crate::inline::{Indent, content_span, parse_inlines};
+use crate::paragraph::{Chunk, lines_span, split_chunks};
 use crate::source::{SourceFile, Span};
+use crate::title_page::parse_title_page;
 
 const SCENE_PREFIXES: [&str; 6] = ["INT./EXT", "INT/EXT", "INT", "EXT", "EST", "I/E"];
 
 /// Parses a source file into a document. Never fails.
 pub fn parse(source: SourceFile) -> Document {
-    let mut diagnostics = Vec::new();
-    let mut blocks = Vec::new();
-    for paragraph in split_paragraphs(&source) {
-        blocks.push(classify(&source, &paragraph, &mut diagnostics));
+    let mut diagnostics = unterminated(&source);
+    let chunks = split_chunks(&source);
+
+    let mut title_page = None;
+    let mut title_chunk = None;
+    let first_paragraph = chunks
+        .iter()
+        .enumerate()
+        .find_map(|(index, chunk)| match chunk {
+            Chunk::Paragraph(paragraph) => Some((index, paragraph)),
+            Chunk::Boneyard(_) => None,
+        });
+    if let Some((index, paragraph)) = first_paragraph {
+        title_page = parse_title_page(&source, paragraph.lines(), &mut diagnostics);
+        if title_page.is_some() {
+            title_chunk = Some(index);
+        } else {
+            warn_if_title_page_follows_markers(&source, paragraph.lines(), &mut diagnostics);
+        }
     }
+
+    let mut flat = Vec::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        if Some(index) == title_chunk {
+            continue;
+        }
+        match chunk {
+            Chunk::Paragraph(paragraph) => {
+                parse_paragraph(&source, paragraph.lines(), &mut flat, &mut diagnostics);
+            }
+            Chunk::Boneyard(span) => flat.push(Block::Boneyard(Boneyard { span: *span })),
+        }
+    }
+    diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
+
     Document {
-        source,
-        blocks,
+        blocks: nest_sections(flat),
+        title_page,
         diagnostics,
+        source,
     }
 }
 
-fn classify(
+/// Warns when the first paragraph would be a title page if its leading
+/// section, synopsis and page break lines were removed.
+///
+/// The spec says the title page is always the first thing in the document,
+/// so the paragraph stays Action. The warning tells the author why.
+fn warn_if_title_page_follows_markers(
     source: &SourceFile,
-    paragraph: &Paragraph,
+    lines: &[Span],
     diagnostics: &mut Vec<Diagnostic>,
-) -> Block {
-    let lines = paragraph.lines();
-    let first = source.slice(lines[0]).trim_end();
+) {
+    let skipped = lines
+        .iter()
+        .take_while(|&&line| parse_marker_line(source, line).is_some())
+        .count();
+    let rest = &lines[skipped..];
+    if skipped == 0 || rest.is_empty() {
+        return;
+    }
+    if parse_title_page(source, rest, &mut Vec::new()).is_some() {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            kind: DiagnosticKind::Ambiguous,
+            message: "title page keys follow a section, synopsis or page break line; \
+                      the title page must be the first thing in the document, \
+                      so they are treated as action"
+                .to_owned(),
+            span: lines_span(rest),
+        });
+    }
+}
+
+/// Peels leading marker lines off a paragraph, then classifies the rest.
+fn parse_paragraph(
+    source: &SourceFile,
+    mut lines: &[Span],
+    blocks: &mut Vec<Block>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    while let Some((&first, rest)) = lines.split_first() {
+        if let Some(block) = parse_marker_line(source, first) {
+            blocks.push(block);
+            lines = rest;
+        } else if let Some(notes) = standalone_notes(source, lines) {
+            blocks.extend(notes.into_iter().map(Block::Note));
+            return;
+        } else {
+            blocks.push(classify(source, lines, diagnostics));
+            return;
+        }
+    }
+}
+
+/// The notes of a paragraph that holds nothing else.
+fn standalone_notes(source: &SourceFile, lines: &[Span]) -> Option<Vec<Note>> {
+    if !source
+        .slice(content_span(source, lines[0]))
+        .starts_with("[[")
+    {
+        return None;
+    }
+    let inlines = parse_inlines(source, lines, Indent::Ignore, &mut Vec::new());
+    let mut notes = Vec::new();
+    for inline in inlines {
+        match inline {
+            Inline::Note(note) => notes.push(note),
+            Inline::LineBreak(_) => {}
+            Inline::Text(run) if run.text.trim().is_empty() => {}
+            _ => return None,
+        }
+    }
+    Some(notes)
+}
+
+/// Recognizes a page break, synopsis or section line.
+///
+/// A section's `children` are empty here and filled in by `nest_sections`.
+fn parse_marker_line(source: &SourceFile, line: Span) -> Option<Block> {
+    let content = content_span(source, line);
+    let text = source.slice(content);
+
+    if is_page_break(text) {
+        return Some(Block::PageBreak(PageBreak { span: line }));
+    }
+    if text.starts_with('=') {
+        return Some(Block::Synopsis(Synopsis {
+            content: marker_content(source, content, 1),
+            span: line,
+        }));
+    }
+    if text.starts_with('#') {
+        let level = text.bytes().take_while(|&b| b == b'#').count();
+        return Some(Block::Section(Section {
+            level,
+            heading: marker_content(source, content, level),
+            heading_span: line,
+            children: Vec::new(),
+            span: line,
+        }));
+    }
+    None
+}
+
+/// Three or more `=` and nothing else.
+fn is_page_break(text: &str) -> bool {
+    let text = text.trim_end();
+    text.len() >= 3 && text.bytes().all(|b| b == b'=')
+}
+
+/// The text after a marker of `marker_len` ASCII bytes, minus leading blanks.
+fn marker_content(source: &SourceFile, content: Span, marker_len: usize) -> Inlines {
+    let rest = Span::new(content.start + marker_len, content.end);
+    let start = content_span(source, rest).start;
+    if start == rest.end {
+        return Vec::new();
+    }
+    raw_inlines(source, Span::new(start, rest.end))
+}
+
+/// Turns a flat block list into a tree: each section owns the blocks that
+/// follow it until a section of the same or a shallower level.
+fn nest_sections(flat: Vec<Block>) -> Vec<Block> {
+    let mut root: Vec<Block> = Vec::new();
+    let mut open: Vec<Section> = Vec::new();
+    for block in flat {
+        match block {
+            Block::Section(section) => {
+                while open.last().is_some_and(|top| top.level >= section.level) {
+                    close_top(&mut open, &mut root);
+                }
+                open.push(section);
+            }
+            other => match open.last_mut() {
+                Some(top) => top.children.push(other),
+                None => root.push(other),
+            },
+        }
+    }
+    while !open.is_empty() {
+        close_top(&mut open, &mut root);
+    }
+    root
+}
+
+/// Closes the innermost open section and attaches it to its parent or the root.
+fn close_top(open: &mut Vec<Section>, root: &mut Vec<Block>) {
+    let Some(mut section) = open.pop() else {
+        return;
+    };
+    if let Some(last) = section.children.last() {
+        section.span = Span::new(section.span.start, last.span().end);
+    }
+    let block = Block::Section(section);
+    match open.last_mut() {
+        Some(parent) => parent.children.push(block),
+        None => root.push(block),
+    }
+}
+
+fn classify(source: &SourceFile, lines: &[Span], diagnostics: &mut Vec<Diagnostic>) -> Block {
+    let raw = source.slice(content_span(source, lines[0]));
+    let first = raw.trim_end();
 
     if is_scene_heading(first) {
         if lines.len() == 1 {
             return Block::SceneHeading(SceneHeading {
-                content: line_inlines(source, lines),
-                span: paragraph.span(),
+                content: parse_inlines(source, lines, Indent::Ignore, diagnostics),
+                span: lines_span(lines),
             });
         }
         diagnostics.push(Diagnostic {
@@ -46,30 +249,30 @@ fn classify(
                 .to_owned(),
             span: lines[0],
         });
-        return Block::Action(action(source, paragraph));
+        return Block::Action(action(source, lines, diagnostics));
     }
 
     if lines.len() == 1 {
-        return if is_transition(first) {
+        return if is_transition(raw) {
             Block::Transition(Transition {
-                content: line_inlines(source, lines),
-                span: paragraph.span(),
+                content: parse_inlines(source, lines, Indent::Ignore, diagnostics),
+                span: lines_span(lines),
             })
         } else {
-            Block::Action(action(source, paragraph))
+            Block::Action(action(source, lines, diagnostics))
         };
     }
 
     match parse_character(source, lines[0]) {
-        Some(character) => Block::Dialogue(dialogue_block(source, paragraph, character)),
-        None => Block::Action(action(source, paragraph)),
+        Some(character) => Block::Dialogue(dialogue_block(source, lines, character, diagnostics)),
+        None => Block::Action(action(source, lines, diagnostics)),
     }
 }
 
-fn action(source: &SourceFile, paragraph: &Paragraph) -> Action {
+fn action(source: &SourceFile, lines: &[Span], diagnostics: &mut Vec<Diagnostic>) -> Action {
     Action {
-        content: line_inlines(source, paragraph.lines()),
-        span: paragraph.span(),
+        content: parse_inlines(source, lines, Indent::Keep, diagnostics),
+        span: lines_span(lines),
     }
 }
 
@@ -79,6 +282,8 @@ fn is_uppercase_text(text: &str) -> bool {
 }
 
 /// A scene heading prefix (case-insensitive) followed by a dot or a space.
+///
+/// Expects a line without leading whitespace.
 fn is_scene_heading(line: &str) -> bool {
     SCENE_PREFIXES.iter().any(|prefix| {
         line.get(..prefix.len())
@@ -87,37 +292,42 @@ fn is_scene_heading(line: &str) -> bool {
     })
 }
 
+/// Uppercase text ending exactly in `TO:`.
+///
+/// Expects a line without leading whitespace. Trailing spaces after the colon
+/// make the line Action, as the spec describes.
 fn is_transition(line: &str) -> bool {
     is_uppercase_text(line) && line.ends_with("TO:")
 }
 
-fn is_parenthetical(line: &str) -> bool {
-    let line = line.trim_end();
-    line.starts_with('(') && line.ends_with(')')
+fn is_parenthetical(text: &str) -> bool {
+    let text = text.trim_end();
+    text.starts_with('(') && text.ends_with(')')
 }
 
 /// Parses a cue line: an uppercase name followed only by `(...)` groups.
 fn parse_character(source: &SourceFile, line: Span) -> Option<Character> {
-    let trimmed = source.slice(line).trim_end();
-    let name_end = trimmed.find('(').unwrap_or(trimmed.len());
-    let name = trimmed[..name_end].trim_end();
-    if !is_uppercase_text(name) || name.starts_with(char::is_whitespace) {
+    let content = content_span(source, line);
+    let text = source.slice(content).trim_end();
+    let name_end = text.find('(').unwrap_or(text.len());
+    let name = text[..name_end].trim_end();
+    if !is_uppercase_text(name) {
         return None;
     }
 
     let mut extensions = Vec::new();
-    let mut rest = &trimmed[name_end..];
+    let mut rest = &text[name_end..];
     while !rest.is_empty() {
         if !rest.starts_with('(') {
             return None;
         }
-        let start = trimmed.len() - rest.len();
+        let start = text.len() - rest.len();
         let end = start + rest.find(')')? + 1;
         extensions.push(Extension {
-            text: trimmed[start + 1..end - 1].to_owned(),
-            span: Span::new(line.start + start, line.start + end),
+            text: text[start + 1..end - 1].to_owned(),
+            span: Span::new(content.start + start, content.start + end),
         });
-        rest = trimmed[end..].trim_start();
+        rest = text[end..].trim_start();
     }
 
     Some(Character {
@@ -129,60 +339,46 @@ fn parse_character(source: &SourceFile, line: Span) -> Option<Character> {
 
 fn dialogue_block(
     source: &SourceFile,
-    paragraph: &Paragraph,
+    lines: &[Span],
     character: Character,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> DialogueBlock {
     let mut body = Vec::new();
     let mut pending: Vec<Span> = Vec::new();
-    for &line in &paragraph.lines()[1..] {
-        if is_parenthetical(source.slice(line)) {
-            flush_dialogue(source, &mut pending, &mut body);
+    for &line in &lines[1..] {
+        if is_parenthetical(source.slice(content_span(source, line))) {
+            flush_dialogue(source, &mut pending, &mut body, diagnostics);
             body.push(DialogueItem::Parenthetical(Parenthetical {
-                content: line_inlines(source, &[line]),
+                content: parse_inlines(source, &[line], Indent::Ignore, diagnostics),
                 span: line,
             }));
         } else {
             pending.push(line);
         }
     }
-    flush_dialogue(source, &mut pending, &mut body);
+    flush_dialogue(source, &mut pending, &mut body, diagnostics);
     DialogueBlock {
         character,
         body,
-        span: paragraph.span(),
+        span: lines_span(lines),
     }
 }
 
 /// Turns consecutive pending dialogue lines into one dialogue item.
-fn flush_dialogue(source: &SourceFile, pending: &mut Vec<Span>, body: &mut Vec<DialogueItem>) {
+fn flush_dialogue(
+    source: &SourceFile,
+    pending: &mut Vec<Span>,
+    body: &mut Vec<DialogueItem>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     if pending.is_empty() {
         return;
     }
-    let span = Span::new(pending[0].start, pending[pending.len() - 1].end);
     body.push(DialogueItem::Dialogue(DialogueText {
-        content: line_inlines(source, pending),
-        span,
+        content: parse_inlines(source, pending, Indent::Ignore, diagnostics),
+        span: lines_span(pending),
     }));
     pending.clear();
-}
-
-/// One text run per line, with a line break between consecutive lines.
-fn line_inlines(source: &SourceFile, lines: &[Span]) -> Inlines {
-    let mut inlines = Vec::with_capacity(lines.len() * 2);
-    for (index, &line) in lines.iter().enumerate() {
-        if index > 0 {
-            inlines.push(Inline::LineBreak(Span::new(
-                lines[index - 1].end,
-                line.start,
-            )));
-        }
-        inlines.push(Inline::Text(TextRun {
-            text: source.slice(line).to_owned(),
-            style: Style::default(),
-            span: line,
-        }));
-    }
-    inlines
 }
 
 #[cfg(test)]
@@ -199,6 +395,10 @@ mod tests {
         ))
     }
 
+    fn first_block(text: &str) -> Block {
+        parse_str(text).blocks.remove(0)
+    }
+
     #[test]
     fn scene_heading_prefixes() {
         for yes in [
@@ -211,7 +411,7 @@ mod tests {
         ] {
             assert!(is_scene_heading(yes), "{yes}");
         }
-        for no in ["INTERIOR", "EXTRA", "INT", "ESTATE", "int", "  INT. A"] {
+        for no in ["INTERIOR", "EXTRA", "INT", "ESTATE", "int"] {
             assert!(!is_scene_heading(no), "{no}");
         }
     }
@@ -228,9 +428,44 @@ mod tests {
     }
 
     #[test]
-    fn trailing_whitespace_is_ignored_when_classifying() {
-        let doc = parse_str("CUT TO: \n");
-        assert!(matches!(doc.blocks[0], Block::Transition(_)));
+    fn transition_must_end_exactly_in_to_colon() {
+        assert!(matches!(first_block("CUT TO:\n"), Block::Transition(_)));
+        assert!(matches!(first_block("CUT TO: \n"), Block::Action(_)));
+        assert!(matches!(first_block("cut to:\n"), Block::Action(_)));
+    }
+
+    #[test]
+    fn indentation_is_ignored_except_in_action() {
+        let text = "\t\t\t\tCUT TO:\n\nINT. GARAGE - DAY\n\n\t\t\tBRICK\n\tThis is everybody.\n\n\
+                    \t\t\tSTEEL\n\t\t(starting the engine)\n\tSo much for retirement!\n";
+        let doc = parse_str(text);
+        assert_eq!(doc.blocks.len(), 4);
+        let Block::Transition(transition) = &doc.blocks[0] else {
+            panic!("expected transition");
+        };
+        assert_eq!(plain_text(&transition.content), "CUT TO:");
+        assert!(matches!(doc.blocks[1], Block::SceneHeading(_)));
+        let Block::Dialogue(brick) = &doc.blocks[2] else {
+            panic!("expected dialogue");
+        };
+        assert_eq!(brick.character.name, "BRICK");
+        let Block::Dialogue(steel) = &doc.blocks[3] else {
+            panic!("expected dialogue");
+        };
+        let [
+            DialogueItem::Parenthetical(paren),
+            DialogueItem::Dialogue(line),
+        ] = steel.body.as_slice()
+        else {
+            panic!("expected parenthetical then dialogue");
+        };
+        assert_eq!(plain_text(&paren.content), "(starting the engine)");
+        assert_eq!(plain_text(&line.content), "So much for retirement!");
+
+        let Block::Action(card) = first_block("    Scott --\n    Jacob Billups\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&card.content), "    Scott --\n    Jacob Billups");
     }
 
     #[test]
@@ -267,7 +502,6 @@ mod tests {
             "Mom\nHello.\n",
             "123\nHello.\n",
             "MOM (V.O.\nHello.\n",
-            " MOM\nHello.\n",
             "(BEAT)\nHello.\n",
         ] {
             let doc = parse_str(text);
@@ -305,5 +539,336 @@ mod tests {
         }
         let tail = Span::new(cursor, doc.source.text().len());
         assert!(only_terminators(doc.source.slice(tail)));
+    }
+
+    #[test]
+    fn page_break_is_three_or_more_equals_signs_alone() {
+        for yes in ["===", "=====", "  ===", "=== "] {
+            assert!(
+                matches!(first_block(&format!("{yes}\n")), Block::PageBreak(_)),
+                "{yes:?}"
+            );
+        }
+        for no in ["==", "=== x", "= ="] {
+            assert!(
+                matches!(first_block(&format!("{no}\n")), Block::Synopsis(_)),
+                "{no:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn marker_content_skips_the_marker_and_following_blanks() {
+        let doc = parse_str("=  Set up.\n");
+        let Block::Synopsis(synopsis) = &doc.blocks[0] else {
+            panic!("expected synopsis");
+        };
+        let Inline::Text(run) = &synopsis.content[0] else {
+            panic!("expected text");
+        };
+        assert_eq!(run.text, "Set up.");
+        assert_eq!(doc.source.slice(run.span), "Set up.");
+        assert_eq!(doc.source.slice(synopsis.span), "=  Set up.");
+
+        let Block::Section(section) = first_block("## Act\n") else {
+            panic!("expected section");
+        };
+        assert_eq!(section.level, 2);
+        assert_eq!(plain_text(&section.heading), "Act");
+
+        let Block::Section(empty) = first_block("#\n") else {
+            panic!("expected section");
+        };
+        assert!(empty.heading.is_empty());
+    }
+
+    #[test]
+    fn marker_lines_split_a_paragraph_and_act_as_blank_lines() {
+        let doc = parse_str("= Setup.\nINT. A - DAY\n");
+        assert!(matches!(
+            doc.blocks.as_slice(),
+            [Block::Synopsis(_), Block::SceneHeading(_)]
+        ));
+        assert!(doc.diagnostics.is_empty());
+
+        let doc = parse_str("= Setup.\nBOB\nHi.\n");
+        assert!(matches!(
+            doc.blocks.as_slice(),
+            [Block::Synopsis(_), Block::Dialogue(_)]
+        ));
+
+        let doc = parse_str("He sits.\n= Not a synopsis.\n");
+        assert!(matches!(doc.blocks.as_slice(), [Block::Action(_)]));
+    }
+
+    #[test]
+    fn sections_nest_by_level() {
+        let doc = parse_str(
+            "# Act One\n\n= Setup.\n\n## Sequence A\n\nINT. HOUSE - DAY\n\n# Act Two\n\nBOB\nHi.\n",
+        );
+        let [Block::Section(act_one), Block::Section(act_two)] = doc.blocks.as_slice() else {
+            panic!("expected two top-level sections");
+        };
+        assert_eq!(plain_text(&act_one.heading), "Act One");
+        let [Block::Synopsis(synopsis), Block::Section(sequence)] = act_one.children.as_slice()
+        else {
+            panic!("unexpected children of act one");
+        };
+        assert_eq!(plain_text(&synopsis.content), "Setup.");
+        assert_eq!(sequence.level, 2);
+        assert_eq!(plain_text(&sequence.heading), "Sequence A");
+        assert!(matches!(
+            sequence.children.as_slice(),
+            [Block::SceneHeading(_)]
+        ));
+        assert!(matches!(act_two.children.as_slice(), [Block::Dialogue(_)]));
+    }
+
+    #[test]
+    fn skipped_levels_attach_to_the_nearest_shallower_section() {
+        let doc = parse_str("# A\n\n### B\n\n## C\n");
+        let [Block::Section(a)] = doc.blocks.as_slice() else {
+            panic!("expected one top-level section");
+        };
+        let [Block::Section(b), Block::Section(c)] = a.children.as_slice() else {
+            panic!("expected two child sections");
+        };
+        assert_eq!((b.level, c.level), (3, 2));
+    }
+
+    #[test]
+    fn section_span_covers_its_last_descendant() {
+        let doc = parse_str("# A\n\n## B\n\nHello.\n\n# C\n");
+        let [Block::Section(a), Block::Section(_)] = doc.blocks.as_slice() else {
+            panic!("expected two top-level sections");
+        };
+        assert_eq!(doc.source.slice(a.span), "# A\n\n## B\n\nHello.");
+        assert_eq!(doc.source.slice(a.heading_span), "# A");
+    }
+
+    #[test]
+    fn title_page_is_the_first_paragraph_only() {
+        let doc = parse_str(
+            "\nTitle: Big Fish\nAuthor: John August\n\nINT. A - DAY\n\nDraft date: 1/1/2000\n",
+        );
+        assert!(doc.title_page.is_some());
+        assert_eq!(doc.blocks.len(), 2);
+        assert!(matches!(doc.blocks[1], Block::Action(_)));
+    }
+
+    #[test]
+    fn fade_in_is_not_a_title_page() {
+        let doc = parse_str("FADE IN:\n\nINT. A - DAY\n");
+        assert!(doc.title_page.is_none());
+        assert_eq!(doc.blocks.len(), 2);
+    }
+
+    #[test]
+    fn title_keys_below_a_marker_line_stay_action_with_a_warning() {
+        let doc = parse_str("# Title\nTitle: X\nAuthor: Y\n\nINT. A - DAY\n");
+        assert!(doc.title_page.is_none());
+        let [Block::Section(section)] = doc.blocks.as_slice() else {
+            panic!("expected one section");
+        };
+        assert!(matches!(
+            section.children.as_slice(),
+            [Block::Action(_), Block::SceneHeading(_)]
+        ));
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, Severity::Warning);
+        assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::Ambiguous);
+        assert_eq!(
+            doc.source.slice(doc.diagnostics[0].span),
+            "Title: X\nAuthor: Y"
+        );
+    }
+
+    #[test]
+    fn no_title_warning_without_a_leading_marker_or_in_later_paragraphs() {
+        for text in [
+            "Title: X\n",
+            "# A\nHello there\n",
+            "# A\n\nTitle: X\n",
+            "He sits.\n# A\nTitle: X\n",
+            "===\n",
+        ] {
+            assert!(parse_str(text).diagnostics.is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn unterminated_boneyard_is_literal_text_with_an_error() {
+        let doc = parse_str("He /* waits.\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        assert_eq!(plain_text(&action.content), "He /* waits.");
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, Severity::Error);
+        assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::Incomplete);
+        assert_eq!(doc.source.slice(doc.diagnostics[0].span), "/*");
+    }
+
+    #[test]
+    fn inline_boneyard_keeps_the_text_around_it() {
+        let doc = parse_str("He /* x */waits.\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        let [
+            Inline::Text(before),
+            Inline::Boneyard(span),
+            Inline::Text(after),
+        ] = action.content.as_slice()
+        else {
+            panic!("expected text, boneyard, text");
+        };
+        assert_eq!(before.text, "He ");
+        assert_eq!(doc.source.slice(*span), "/* x */");
+        assert_eq!(after.text, "waits.");
+        assert_eq!(plain_text(&action.content), "He waits.");
+    }
+
+    #[test]
+    fn whole_line_boneyard_is_a_block_and_acts_as_a_blank_line() {
+        let doc = parse_str("INT. A - DAY\n/* cut */\nHe sits.\n");
+        assert!(matches!(
+            doc.blocks.as_slice(),
+            [Block::SceneHeading(_), Block::Boneyard(_), Block::Action(_)]
+        ));
+        assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn boneyard_spanning_blank_lines_does_not_split_a_paragraph() {
+        let doc = parse_str("He /* a\n\nb */ sits.\nHe waits.\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        assert_eq!(plain_text(&action.content), "He  sits.\nHe waits.");
+        assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn inline_note_keeps_its_text_and_span() {
+        let doc = parse_str("He sits [[check this]] down.\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        let [Inline::Text(_), Inline::Note(note), Inline::Text(_)] = action.content.as_slice()
+        else {
+            panic!("expected text, note, text");
+        };
+        assert_eq!(note.text, "check this");
+        assert_eq!(doc.source.slice(note.span), "[[check this]]");
+    }
+
+    #[test]
+    fn note_may_span_lines_of_one_element() {
+        let doc = parse_str("He sits [[one\ntwo]] down.\nThen leaves.\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        let [
+            Inline::Text(_),
+            Inline::Note(note),
+            Inline::Text(_),
+            Inline::LineBreak(_),
+            Inline::Text(_),
+        ] = action.content.as_slice()
+        else {
+            panic!("unexpected inlines");
+        };
+        assert_eq!(note.text, "one\ntwo");
+        assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn whitespace_only_line_does_not_end_a_note() {
+        let doc = parse_str("A [[one\n  \ntwo]] b\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        let [Inline::Text(_), Inline::Note(note), Inline::Text(_)] = action.content.as_slice()
+        else {
+            panic!("expected text, note, text");
+        };
+        assert_eq!(note.text, "one\n  \ntwo");
+    }
+
+    #[test]
+    fn emphasis_and_escapes_in_action() {
+        let Block::Action(action) = first_block("He *runs* \\*not\\* _fast_.\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&action.content), "He runs *not* fast.");
+        let styled: Vec<&str> = action
+            .content
+            .iter()
+            .filter_map(|inline| match inline {
+                Inline::Text(run) if run.style != crate::elements::Style::default() => {
+                    Some(run.text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(styled, ["runs", "fast"]);
+    }
+
+    #[test]
+    fn emphasis_in_dialogue() {
+        let Block::Dialogue(block) = first_block("BOB\n**Hi.**\n") else {
+            panic!("expected dialogue");
+        };
+        let [DialogueItem::Dialogue(text)] = block.body.as_slice() else {
+            panic!("expected one dialogue item");
+        };
+        assert!(matches!(
+            text.content.as_slice(),
+            [Inline::Text(run)] if run.style.bold && run.text == "Hi."
+        ));
+    }
+
+    #[test]
+    fn emphasis_never_crosses_a_line_break() {
+        let Block::Action(action) = first_block("a *b\nc* d\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&action.content), "a *b\nc* d");
+        assert!(action.content.iter().all(|inline| match inline {
+            Inline::Text(run) => run.style == crate::elements::Style::default(),
+            _ => true,
+        }));
+    }
+
+    #[test]
+    fn paragraph_of_only_notes_becomes_note_blocks() {
+        let doc = parse_str("[[Rewrite this.]]\n\nHe sits.\n");
+        let [Block::Note(note), Block::Action(_)] = doc.blocks.as_slice() else {
+            panic!("expected note then action");
+        };
+        assert_eq!(note.text, "Rewrite this.");
+
+        let doc = parse_str("[[a]]\n[[b]]\n");
+        assert!(matches!(
+            doc.blocks.as_slice(),
+            [Block::Note(_), Block::Note(_)]
+        ));
+
+        let doc = parse_str("[[a]] text\n");
+        assert!(matches!(doc.blocks.as_slice(), [Block::Action(_)]));
+    }
+
+    #[test]
+    fn unterminated_note_stays_text_with_a_warning() {
+        let doc = parse_str("He sits [[oops\n\nMore.\n");
+        let [Block::Action(first), Block::Action(_)] = doc.blocks.as_slice() else {
+            panic!("expected two actions");
+        };
+        assert_eq!(plain_text(&first.content), "He sits [[oops");
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, Severity::Warning);
+        assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::Incomplete);
+        assert_eq!(doc.source.slice(doc.diagnostics[0].span), "[[");
     }
 }
