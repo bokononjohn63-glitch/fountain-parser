@@ -81,8 +81,19 @@ impl Renderer<'_> {
 
     fn block(&mut self, depth: usize, block: &Block) {
         match block {
-            Block::SceneHeading(b) => self.text_node(depth, "SceneHeading", b.span, &b.content),
+            Block::SceneHeading(b) => {
+                self.text_node(depth, "SceneHeading", b.span, &b.content);
+                if let Some(number) = &b.number {
+                    self.node(
+                        depth + 1,
+                        "SceneNumber",
+                        number.span,
+                        Some(number.text.as_str()),
+                    );
+                }
+            }
             Block::Action(b) => self.text_node(depth, "Action", b.span, &b.content),
+            Block::Centered(b) => self.text_node(depth, "Centered", b.span, &b.content),
             Block::Transition(b) => self.text_node(depth, "Transition", b.span, &b.content),
             Block::Dialogue(b) => self.dialogue(depth, b),
             Block::Section(b) => self.section(depth, b),

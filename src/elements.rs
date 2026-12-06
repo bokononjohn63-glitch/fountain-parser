@@ -90,13 +90,33 @@ pub struct Boneyard {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneHeading {
+    /// The heading text, without a forcing `.` and without the scene number.
     pub content: Inlines,
+    pub number: Option<SceneNumber>,
+    pub span: Span,
+}
+
+/// A scene number such as `#1A#` at the end of a scene heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneNumber {
+    /// The text between the `#` characters.
+    pub text: String,
+    /// The range including both `#` characters.
     pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Action {
     pub content: Inlines,
+    pub span: Span,
+}
+
+/// One centered line, `>text<`. The spec treats centered text as Action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Centered {
+    /// The text between the markers, trimmed.
+    pub content: Inlines,
+    /// The whole line, markers included.
     pub span: Span,
 }
 
@@ -117,7 +137,7 @@ pub struct Extension {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Character {
-    /// The name only, without extensions.
+    /// The name only, without a forcing `@` and without extensions.
     pub name: String,
     pub extensions: Vec<Extension>,
     /// The whole cue line.
@@ -138,7 +158,8 @@ pub struct DialogueText {
 
 /// One unstyled text run covering `span`.
 ///
-/// Placeholder until inline parsing arrives in a later stage.
+/// Placeholder until inline parsing reaches section, synopsis and title page
+/// text.
 pub(crate) fn raw_inlines(source: &SourceFile, span: Span) -> Inlines {
     vec![Inline::Text(TextRun {
         text: source.slice(span).to_owned(),

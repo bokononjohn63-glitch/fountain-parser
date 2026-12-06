@@ -1,0 +1,25 @@
+file: tests/fixtures/stage5a.fountain
+bytes: 160
+lines: 16
+
+TitlePage 1:1-1:14
+  TitleEntry 1:1-1:14 "Title"
+    Value 1:8-1:14 "Forced"
+
+Document
+  SceneHeading 3:1-3:21 "INT. HOUSE - DAY"
+    SceneNumber 3:18-3:21 "1"
+  SceneHeading 5:1-5:23 "SNIPER SCOPE POV"
+    SceneNumber 5:19-5:23 "2A"
+  Action 7:1-7:20 "INT. NOT A HEADING"
+  DialogueBlock 9:1-10:8
+    Character 9:1-9:16 "McCLANE"
+      Extension 9:10-9:16 "V.O."
+    Dialogue 10:1-10:8 "Yippee."
+  Transition 12:1-12:12 "FADE OUT."
+  Centered 14:1-14:10 "THE END"
+  Centered 16:1-16:13 "FADE IN:"
+
+Diagnostics (0)
+
+Summary: blocks=7 errors=0 warnings=0

@@ -2,7 +2,7 @@
 
 use crate::diagnostics::Diagnostic;
 use crate::elements::{
-    Action, Boneyard, Character, DialogueText, Inlines, Note, PageBreak, Parenthetical,
+    Action, Boneyard, Centered, Character, DialogueText, Inlines, Note, PageBreak, Parenthetical,
     SceneHeading, Synopsis, Transition, Unknown,
 };
 use crate::source::{SourceFile, Span};
@@ -19,6 +19,7 @@ pub struct Document {
 pub enum Block {
     SceneHeading(SceneHeading),
     Action(Action),
+    Centered(Centered),
     Transition(Transition),
     Dialogue(DialogueBlock),
     Section(Section),
@@ -33,6 +34,7 @@ impl Block {
         match self {
             Block::SceneHeading(block) => block.span,
             Block::Action(block) => block.span,
+            Block::Centered(block) => block.span,
             Block::Transition(block) => block.span,
             Block::Dialogue(block) => block.span,
             Block::Section(block) => block.span,
