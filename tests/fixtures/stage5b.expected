@@ -1,0 +1,62 @@
+file: tests/fixtures/stage5b.fountain
+bytes: 461
+lines: 53
+
+Document
+  SceneHeading 1:1-1:18 "INT. STUDIO - DAY"
+  DualDialogue 3:1-7:18
+    DialogueBlock 3:1-4:18
+      Character 3:1-3:6 "BRICK"
+      Dialogue 4:1-4:18 "Screw retirement."
+    DialogueBlock 6:1-7:18
+      Character 6:1-6:8 "STEEL"
+      Dialogue 7:1-7:18 "Screw retirement."
+  DualDialogue 9:1-14:11
+    DialogueBlock 9:1-11:7
+      Character 9:1-9:11 "BOB"
+        Extension 9:5-9:11 "V.O."
+      Parenthetical 10:1-10:9 "(softly)"
+      Dialogue 11:1-11:7 "Quiet."
+    DialogueBlock 13:1-14:11
+      Character 13:1-13:15 "Mia"
+        Extension 13:6-13:12 "O.S."
+      Dialogue 14:1-14:11 "Same time."
+  DialogueBlock 16:1-17:15
+    Character 16:1-16:7 "CARL"
+    Dialogue 17:1-17:15 "A third voice."
+  DialogueBlock 19:1-20:23
+    Character 19:1-19:6 "DAN"
+    Dialogue 20:1-20:23 "Unpaired after a pair."
+  Action 22:1-22:9 "He sits."
+  DialogueBlock 24:1-25:17
+    Character 24:1-24:6 "EVE"
+    Dialogue 25:1-25:17 "No partner here."
+  Section(1) 27:1-53:16 "Act Two"
+    DualDialogue 29:1-33:25
+      DialogueBlock 29:1-30:6
+        Character 29:1-29:4 "ZED"
+        Dialogue 30:1-30:6 "Left."
+      DialogueBlock 32:1-33:25
+        Character 32:1-32:6 "AMY"
+        Dialogue 33:1-33:25 "Right, inside a section."
+    DialogueBlock 35:1-36:5
+      Character 35:1-35:5 "FRED"
+      Dialogue 36:1-36:5 "One."
+    Boneyard 38:1-38:14
+    DialogueBlock 40:1-41:23
+      Character 40:1-40:7 "GINA"
+      Dialogue 41:1-41:23 "Two, after a boneyard."
+    Lyric 43:1-43:27 "Willy Wonka! Willy Wonka!"
+    Lyric 44:1-44:25 "Everybody give a cheer!"
+    Lyric 46:1-46:27 "{i|Indented} and styled."
+    Action 48:1-49:26 "~LA LA LA\nNot all lines are lyrics."
+    Action 51:1-51:2 "~"
+    Action 53:1-53:16 "~Forced action"
+
+Diagnostics (4)
+  warning (malformed) 16:6-16:7: `^` marks dual dialogue but the block before is not dialogue without a `^`; treated as ordinary dialogue
+  warning (malformed) 19:5-19:6: `^` marks dual dialogue but the block before is not dialogue without a `^`; treated as ordinary dialogue
+  warning (malformed) 24:5-24:6: `^` marks dual dialogue but the block before is not dialogue without a `^`; treated as ordinary dialogue
+  warning (malformed) 40:6-40:7: `^` marks dual dialogue but the block before is not dialogue without a `^`; treated as ordinary dialogue
+
+Summary: blocks=18 errors=0 warnings=4

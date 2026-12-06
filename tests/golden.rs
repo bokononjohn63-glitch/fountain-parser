@@ -47,3 +47,8 @@ fn stage4b_emphasis() {
 fn stage5a_forced_elements() {
     check("stage5a");
 }
+
+#[test]
+fn stage5b_dual_dialogue_and_lyrics() {
+    check("stage5b");
+}

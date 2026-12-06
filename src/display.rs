@@ -96,6 +96,12 @@ impl Renderer<'_> {
             Block::Centered(b) => self.text_node(depth, "Centered", b.span, &b.content),
             Block::Transition(b) => self.text_node(depth, "Transition", b.span, &b.content),
             Block::Dialogue(b) => self.dialogue(depth, b),
+            Block::DualDialogue(b) => {
+                self.node(depth, "DualDialogue", b.span, None);
+                self.dialogue(depth + 1, &b.first);
+                self.dialogue(depth + 1, &b.second);
+            }
+            Block::Lyric(b) => self.text_node(depth, "Lyric", b.span, &b.content),
             Block::Section(b) => self.section(depth, b),
             Block::Synopsis(b) => self.text_node(depth, "Synopsis", b.span, &b.content),
             Block::PageBreak(b) => self.node(depth, "PageBreak", b.span, None),
