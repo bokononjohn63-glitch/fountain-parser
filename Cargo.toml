@@ -2,5 +2,8 @@
 name = "fountain-parser"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "A recoverable parser for the Fountain screenplay format (v1.1)"
+publish = false
 
 [dependencies]
