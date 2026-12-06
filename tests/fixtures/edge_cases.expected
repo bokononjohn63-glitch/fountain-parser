@@ -1,0 +1,21 @@
+file: tests/fixtures/edge_cases.fountain
+bytes: 205
+lines: 17
+
+Document
+  Section(1) 1:1-17:14 "Draft"
+    Action 2:1-2:22 "Title: Below a marker"
+    SceneHeading 4:1-4:30 "INT. HOUSE - DAY #bad number#"
+    Action 6:1-7:12 "INT. KITCHEN - DAY\nBob enters."
+    Action 9:1-9:14 "CUT TO: LATER"
+    Action 11:1-12:14 ">CENTERED<\nNot centered."
+    Action 14:1-14:31 "He waits [[unclosed note here."
+    Action 16:1-17:14 "The end /* never closed\nstill inside."
+
+Diagnostics (4)
+  warning (ambiguous) 2:1-2:22: title page keys follow a section, synopsis or page break line; the title page must be the first thing in the document, so they are treated as action
+  warning (ambiguous) 6:1-6:19: line looks like a scene heading but is not followed by a blank line; treated as action
+  warning (incomplete) 14:10-14:12: note opened with `[[` is not closed in this element; treated as text
+  error (incomplete) 16:9-16:11: boneyard opened with `/*` is never closed; treated as text
+
+Summary: blocks=8 errors=1 warnings=3
