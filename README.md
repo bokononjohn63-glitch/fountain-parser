@@ -6,6 +6,8 @@ Every node in the syntax tree carries an exact source span, so later tools (anal
 
 ## Quick start
 
+Requires Rust 1.88 or newer.
+
 ```powershell
 cargo run -- path\to\file.fountain
 ```
@@ -87,6 +89,7 @@ Styled text runs print as `{bi|text}`. The flags are `b` bold, `i` italic, `u` u
 | `document.rs` | `Document`, `Block`, `Section`, `DialogueBlock`, title page types. | public |
 | `diagnostics.rs` | `Severity` and `DiagnosticKind`. | public |
 | `parser.rs` | `parse(SourceFile) -> Document`. Classifies paragraphs and nests sections. | public |
+| `parser/tests.rs` | Unit tests for `parser.rs`. | test only |
 | `title_page.rs` | Title page parsing. | public |
 | `display.rs` | Renders the tree for the binary and the golden tests. | public |
 | `main.rs` | The thin binary. | n/a |
