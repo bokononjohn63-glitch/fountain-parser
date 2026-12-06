@@ -10,6 +10,10 @@
 //!
 //! A first character `!`, `@`, `>` or `.` forces Action, character,
 //! transition or scene heading. The forcing character is not part of the text.
+//! A paragraph whose lines all start with `~` becomes one lyric block per line.
+//!
+//! A `^` at the end of a cue line marks the second speaker of dual dialogue.
+//! It pairs with the dialogue block just before it, once all blocks are known.
 //!
 //! Leading spaces and tabs are ignored when classifying and are left out of
 //! the text of every element except Action, which keeps them. Trailing
@@ -19,9 +23,9 @@
 
 use crate::boneyard::unterminated;
 use crate::diagnostics::{Diagnostic, DiagnosticKind, Severity};
-use crate::document::{Block, DialogueBlock, DialogueItem, Document, Section};
+use crate::document::{Block, DialogueBlock, DialogueItem, Document, DualDialogue, Section};
 use crate::elements::{
-    Action, Boneyard, Centered, Character, DialogueText, Extension, Inline, Inlines, Note,
+    Action, Boneyard, Centered, Character, DialogueText, Extension, Inline, Inlines, Lyric, Note,
     PageBreak, Parenthetical, SceneHeading, SceneNumber, Synopsis, Transition, raw_inlines,
 };
 use crate::inline::{Indent, content_span, parse_inlines};
@@ -66,6 +70,7 @@ pub fn parse(source: SourceFile) -> Document {
             Chunk::Boneyard(span) => flat.push(Block::Boneyard(Boneyard { span: *span })),
         }
     }
+    let flat = pair_dual_dialogue(flat, &mut diagnostics);
     diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
 
     Document {
@@ -74,6 +79,48 @@ pub fn parse(source: SourceFile) -> Document {
         diagnostics,
         source,
     }
+}
+
+/// Joins each dialogue block whose cue ends in `^` to the block before it.
+///
+/// The block before must be dialogue without a caret of its own. Anything
+/// else between them, such as a section or a boneyard, breaks the pair. A
+/// caret that finds no partner leaves ordinary dialogue and a Warning.
+fn pair_dual_dialogue(flat: Vec<Block>, diagnostics: &mut Vec<Diagnostic>) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::with_capacity(flat.len());
+    for block in flat {
+        let Block::Dialogue(second) = block else {
+            blocks.push(block);
+            continue;
+        };
+        let Some(marker) = second.character.dual_marker else {
+            blocks.push(Block::Dialogue(second));
+            continue;
+        };
+        match blocks.pop() {
+            Some(Block::Dialogue(first)) if first.character.dual_marker.is_none() => {
+                let span = Span::new(first.span.start, second.span.end);
+                blocks.push(Block::DualDialogue(DualDialogue {
+                    first,
+                    second,
+                    span,
+                }));
+            }
+            previous => {
+                blocks.extend(previous);
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    kind: DiagnosticKind::Malformed,
+                    message: "`^` marks dual dialogue but the block before is not dialogue \
+                              without a `^`; treated as ordinary dialogue"
+                        .to_owned(),
+                    span: marker,
+                });
+                blocks.push(Block::Dialogue(second));
+            }
+        }
+    }
+    blocks
 }
 
 /// Warns when the first paragraph would be a title page if its leading
@@ -123,6 +170,9 @@ fn parse_paragraph(
             return;
         } else if let Some(centered) = centered_blocks(source, lines, diagnostics) {
             blocks.extend(centered);
+            return;
+        } else if let Some(lyrics) = lyric_blocks(source, lines, diagnostics) {
+            blocks.extend(lyrics);
             return;
         } else {
             blocks.push(classify(source, lines, diagnostics));
@@ -178,6 +228,37 @@ fn centered_blocks(
     let mut blocks = Vec::with_capacity(lines.len());
     for (&line, inner) in lines.iter().zip(inner_spans) {
         blocks.push(Block::Centered(Centered {
+            content: parse_inlines(source, &[inner], Indent::Keep, diagnostics),
+            span: line,
+        }));
+    }
+    Some(blocks)
+}
+
+/// The text after the `~` of a lyric line, without leading blanks.
+///
+/// A `~` with nothing after it is not a lyric.
+fn lyric_span(source: &SourceFile, line: Span) -> Option<Span> {
+    if !source.slice(content_span(source, line)).starts_with('~') {
+        return None;
+    }
+    let inner = after_marker(source, line);
+    (!inner.is_empty()).then_some(inner)
+}
+
+/// One lyric block per line, if every line of the paragraph is a lyric.
+fn lyric_blocks(
+    source: &SourceFile,
+    lines: &[Span],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Vec<Block>> {
+    let inner_spans: Vec<Span> = lines
+        .iter()
+        .map(|&line| lyric_span(source, line))
+        .collect::<Option<_>>()?;
+    let mut blocks = Vec::with_capacity(lines.len());
+    for (&line, inner) in lines.iter().zip(inner_spans) {
+        blocks.push(Block::Lyric(Lyric {
             content: parse_inlines(source, &[inner], Indent::Keep, diagnostics),
             span: line,
         }));
@@ -317,6 +398,11 @@ fn classify(source: &SourceFile, lines: &[Span], diagnostics: &mut Vec<Diagnosti
         };
     }
 
+    if first.starts_with('~') {
+        // Not every line is a lyric, so the paragraph is Action.
+        return Block::Action(action(source, lines, diagnostics));
+    }
+
     let forced_heading = is_forced_scene_heading(first);
     if forced_heading || is_scene_heading(first) {
         if lines.len() == 1 {
@@ -448,10 +534,18 @@ fn is_parenthetical(text: &str) -> bool {
 /// Parses a cue line: a name followed only by `(...)` groups.
 ///
 /// An unforced name must be uppercase. A forced cue starts with `@` and may
-/// have any non-empty name.
+/// have any non-empty name. A final `^`, with spaces allowed before it, is
+/// the dual dialogue marker and is not part of the name.
 fn parse_character(source: &SourceFile, line: Span, forced: bool) -> Option<Character> {
     let content = content_span(source, line);
-    let text = source.slice(content).trim_end();
+    let trimmed = source.slice(content).trim_end();
+    let (text, dual_marker) = match trimmed.strip_suffix('^') {
+        Some(rest) => {
+            let caret = content.start + rest.len();
+            (rest.trim_end(), Some(Span::new(caret, caret + 1)))
+        }
+        None => (trimmed, None),
+    };
     let marker = usize::from(forced);
     let name_end = text.find('(').unwrap_or(text.len()).max(marker);
     let name = text[marker..name_end].trim();
@@ -482,6 +576,7 @@ fn parse_character(source: &SourceFile, line: Span, forced: bool) -> Option<Char
     Some(Character {
         name: name.to_owned(),
         extensions,
+        dual_marker,
         span: line,
     })
 }
@@ -1120,6 +1215,126 @@ mod tests {
 
         assert!(matches!(first_block(">a<\nb\n"), Block::Action(_)));
         assert!(matches!(first_block("> a\n"), Block::Transition(_)));
+    }
+
+    #[test]
+    fn caret_pairs_two_dialogue_blocks_into_dual_dialogue() {
+        let text = "BRICK\nScrew retirement.\n\nSTEEL ^\nScrew retirement.\n";
+        let doc = parse_str(text);
+        let [Block::DualDialogue(dual)] = doc.blocks.as_slice() else {
+            panic!("expected one dual dialogue block");
+        };
+        assert_eq!(dual.first.character.name, "BRICK");
+        assert!(dual.first.character.dual_marker.is_none());
+        assert_eq!(dual.second.character.name, "STEEL");
+        let marker = dual.second.character.dual_marker.expect("caret");
+        assert_eq!(doc.source.slice(marker), "^");
+        assert_eq!(doc.source.slice(dual.second.character.span), "STEEL ^");
+        assert_eq!(doc.source.slice(dual.span), text.trim_end());
+        assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn caret_follows_extensions_and_any_spaces_and_works_on_forced_cues() {
+        for (text, name) in [
+            ("A\nx\n\nB (V.O.)  ^\ny\n", "B"),
+            ("A\nx\n\nB^\ny\n", "B"),
+            ("A\nx\n\n@Bob ^\ny\n", "Bob"),
+            ("@Al\nx\n\n@Bob\t^\ny\n", "Bob"),
+        ] {
+            let doc = parse_str(text);
+            let [Block::DualDialogue(dual)] = doc.blocks.as_slice() else {
+                panic!("expected dual dialogue for {text:?}");
+            };
+            assert_eq!(dual.second.character.name, name, "{text:?}");
+            assert!(doc.diagnostics.is_empty(), "{text:?}");
+        }
+        let doc = parse_str("A\nx\n\nB (V.O.) ^\ny\n");
+        let [Block::DualDialogue(dual)] = doc.blocks.as_slice() else {
+            panic!("expected dual dialogue");
+        };
+        assert_eq!(dual.second.character.extensions.len(), 1);
+    }
+
+    #[test]
+    fn caret_without_a_partner_is_ordinary_dialogue_with_a_warning() {
+        for text in [
+            "BOB ^\nHi.\n",
+            "He sits.\n\nBOB ^\nHi.\n",
+            "A\nx\n/* c */\nBOB ^\nHi.\n",
+            "A\nx\n\n# S\nBOB ^\nHi.\n",
+        ] {
+            let doc = parse_str(text);
+            assert_eq!(doc.diagnostics.len(), 1, "{text:?}");
+            let diagnostic = &doc.diagnostics[0];
+            assert_eq!(diagnostic.severity, Severity::Warning, "{text:?}");
+            assert_eq!(diagnostic.kind, DiagnosticKind::Malformed, "{text:?}");
+            assert_eq!(doc.source.slice(diagnostic.span), "^", "{text:?}");
+            assert!(
+                !doc.blocks
+                    .iter()
+                    .any(|block| matches!(block, Block::DualDialogue(_))),
+                "{text:?}"
+            );
+        }
+        let Block::Dialogue(block) = first_block("BOB ^\nHi.\n") else {
+            panic!("expected dialogue");
+        };
+        assert_eq!(block.character.name, "BOB");
+    }
+
+    #[test]
+    fn a_third_caret_block_is_ordinary_dialogue_with_a_warning() {
+        let doc = parse_str("A\nx\n\nB ^\ny\n\nC ^\nz\n\nD ^\nw\n");
+        let [
+            Block::DualDialogue(_),
+            Block::Dialogue(third),
+            Block::Dialogue(fourth),
+        ] = doc.blocks.as_slice()
+        else {
+            panic!("expected dual then two dialogue blocks");
+        };
+        assert_eq!(third.character.name, "C");
+        assert_eq!(fourth.character.name, "D");
+        assert_eq!(doc.diagnostics.len(), 2);
+    }
+
+    #[test]
+    fn dual_dialogue_nests_inside_sections() {
+        let doc = parse_str("# S\n\nA\nx\n\nB ^\ny\n");
+        let [Block::Section(section)] = doc.blocks.as_slice() else {
+            panic!("expected one section");
+        };
+        assert!(matches!(
+            section.children.as_slice(),
+            [Block::DualDialogue(_)]
+        ));
+        assert_eq!(doc.source.slice(section.span), "# S\n\nA\nx\n\nB ^\ny");
+    }
+
+    #[test]
+    fn tilde_lines_become_one_lyric_each() {
+        let doc = parse_str("~Willy Wonka!\n  ~ *Willy* Wonka!\n");
+        let [Block::Lyric(a), Block::Lyric(b)] = doc.blocks.as_slice() else {
+            panic!("expected two lyrics");
+        };
+        assert_eq!(plain_text(&a.content), "Willy Wonka!");
+        assert_eq!(doc.source.slice(a.span), "~Willy Wonka!");
+        assert_eq!(plain_text(&b.content), "Willy Wonka!");
+        assert_eq!(doc.source.slice(b.span), "  ~ *Willy* Wonka!");
+        assert!(matches!(&b.content[0], Inline::Text(run) if run.style.italic));
+        assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn mixed_or_empty_tilde_paragraphs_stay_action() {
+        for text in ["~LA LA\nsome line\n", "some line\n~la\n", "~\n", "~ \n"] {
+            assert!(matches!(first_block(text), Block::Action(_)), "{text:?}");
+        }
+        let Block::Action(action) = first_block("~LA LA\nsome line\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&action.content), "~LA LA\nsome line");
     }
 
     #[test]

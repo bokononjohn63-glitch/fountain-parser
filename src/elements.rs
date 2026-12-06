@@ -120,6 +120,15 @@ pub struct Centered {
     pub span: Span,
 }
 
+/// One lyric line, `~text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lyric {
+    /// The text after the `~`, without leading blanks.
+    pub content: Inlines,
+    /// The whole line, the `~` included.
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transition {
     pub content: Inlines,
@@ -137,9 +146,11 @@ pub struct Extension {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Character {
-    /// The name only, without a forcing `@` and without extensions.
+    /// The name only, without a forcing `@`, extensions or dual dialogue caret.
     pub name: String,
     pub extensions: Vec<Extension>,
+    /// The `^` that ends the cue line of the second speaker in dual dialogue.
+    pub dual_marker: Option<Span>,
     /// The whole cue line.
     pub span: Span,
 }

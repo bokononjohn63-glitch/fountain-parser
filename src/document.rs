@@ -2,8 +2,8 @@
 
 use crate::diagnostics::Diagnostic;
 use crate::elements::{
-    Action, Boneyard, Centered, Character, DialogueText, Inlines, Note, PageBreak, Parenthetical,
-    SceneHeading, Synopsis, Transition, Unknown,
+    Action, Boneyard, Centered, Character, DialogueText, Inlines, Lyric, Note, PageBreak,
+    Parenthetical, SceneHeading, Synopsis, Transition, Unknown,
 };
 use crate::source::{SourceFile, Span};
 
@@ -22,6 +22,8 @@ pub enum Block {
     Centered(Centered),
     Transition(Transition),
     Dialogue(DialogueBlock),
+    DualDialogue(DualDialogue),
+    Lyric(Lyric),
     Section(Section),
     Synopsis(Synopsis),
     PageBreak(PageBreak),
@@ -37,6 +39,8 @@ impl Block {
             Block::Centered(block) => block.span,
             Block::Transition(block) => block.span,
             Block::Dialogue(block) => block.span,
+            Block::DualDialogue(block) => block.span,
+            Block::Lyric(block) => block.span,
             Block::Section(block) => block.span,
             Block::Synopsis(block) => block.span,
             Block::PageBreak(block) => block.span,
@@ -65,6 +69,15 @@ pub struct Section {
 pub struct DialogueBlock {
     pub character: Character,
     pub body: Vec<DialogueItem>,
+    pub span: Span,
+}
+
+/// Two dialogue blocks spoken at the same time. The second cue ends in `^`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DualDialogue {
+    pub first: DialogueBlock,
+    pub second: DialogueBlock,
+    /// The first cue through the end of the second block.
     pub span: Span,
 }
 
