@@ -26,7 +26,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind, Severity};
 use crate::document::{Block, DialogueBlock, DialogueItem, Document, DualDialogue, Section};
 use crate::elements::{
     Action, Boneyard, Centered, Character, DialogueText, Extension, Inline, Inlines, Lyric, Note,
-    PageBreak, Parenthetical, SceneHeading, SceneNumber, Synopsis, Transition, raw_inlines,
+    PageBreak, Parenthetical, SceneHeading, SceneNumber, Synopsis, Transition,
 };
 use crate::inline::{Indent, content_span, parse_inlines};
 use crate::paragraph::{Chunk, lines_span, split_chunks};
@@ -133,9 +133,10 @@ fn warn_if_title_page_follows_markers(
     lines: &[Span],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let mut scratch = Vec::new();
     let skipped = lines
         .iter()
-        .take_while(|&&line| parse_marker_line(source, line).is_some())
+        .take_while(|&&line| parse_marker_line(source, line, &mut scratch).is_some())
         .count();
     let rest = &lines[skipped..];
     if skipped == 0 || rest.is_empty() {
@@ -162,7 +163,7 @@ fn parse_paragraph(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     while let Some((&first, rest)) = lines.split_first() {
-        if let Some(block) = parse_marker_line(source, first) {
+        if let Some(block) = parse_marker_line(source, first, diagnostics) {
             blocks.push(block);
             lines = rest;
         } else if let Some(notes) = standalone_notes(source, lines) {
@@ -269,7 +270,11 @@ fn lyric_blocks(
 /// Recognizes a page break, synopsis or section line.
 ///
 /// A section's `children` are empty here and filled in by `nest_sections`.
-fn parse_marker_line(source: &SourceFile, line: Span) -> Option<Block> {
+fn parse_marker_line(
+    source: &SourceFile,
+    line: Span,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Block> {
     let content = content_span(source, line);
     let text = source.slice(content);
 
@@ -278,7 +283,7 @@ fn parse_marker_line(source: &SourceFile, line: Span) -> Option<Block> {
     }
     if text.starts_with('=') {
         return Some(Block::Synopsis(Synopsis {
-            content: marker_content(source, content, 1),
+            content: marker_content(source, content, 1, diagnostics),
             span: line,
         }));
     }
@@ -286,7 +291,7 @@ fn parse_marker_line(source: &SourceFile, line: Span) -> Option<Block> {
         let level = text.bytes().take_while(|&b| b == b'#').count();
         return Some(Block::Section(Section {
             level,
-            heading: marker_content(source, content, level),
+            heading: marker_content(source, content, level, diagnostics),
             heading_span: line,
             children: Vec::new(),
             span: line,
@@ -302,13 +307,23 @@ fn is_page_break(text: &str) -> bool {
 }
 
 /// The text after a marker of `marker_len` ASCII bytes, minus leading blanks.
-fn marker_content(source: &SourceFile, content: Span, marker_len: usize) -> Inlines {
+fn marker_content(
+    source: &SourceFile,
+    content: Span,
+    marker_len: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Inlines {
     let rest = Span::new(content.start + marker_len, content.end);
     let start = content_span(source, rest).start;
     if start == rest.end {
         return Vec::new();
     }
-    raw_inlines(source, Span::new(start, rest.end))
+    parse_inlines(
+        source,
+        &[Span::new(start, rest.end)],
+        Indent::Keep,
+        diagnostics,
+    )
 }
 
 /// Turns a flat block list into a tree: each section owns the blocks that
@@ -1370,5 +1385,30 @@ mod tests {
             assert!(heading.number.is_none(), "{text:?}");
             assert_eq!(plain_text(&heading.content), text.trim_end(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn emphasis_and_notes_work_in_section_and_synopsis_text() {
+        let Block::Section(section) = first_block("# The *Big* Fish\n") else {
+            panic!("expected section");
+        };
+        assert_eq!(plain_text(&section.heading), "The Big Fish");
+        assert!(matches!(&section.heading[1], Inline::Text(run) if run.style.italic));
+
+        let doc = parse_str("= Meets [[check]] her\n");
+        let Block::Synopsis(synopsis) = &doc.blocks[0] else {
+            panic!("expected synopsis");
+        };
+        assert!(matches!(&synopsis.content[1], Inline::Note(_)));
+        assert_eq!(plain_text(&synopsis.content), "Meets  her");
+        assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn unclosed_note_in_a_marker_line_warns_once() {
+        let doc = parse_str("# A [[b\n");
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, Severity::Warning);
+        assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::Incomplete);
     }
 }

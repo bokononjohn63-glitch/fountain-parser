@@ -1,0 +1,24 @@
+file: tests/fixtures/stage6.fountain
+bytes: 198
+lines: 16
+
+TitlePage 1:1-4:24
+  TitleEntry 1:1-1:18 "Title"
+    Value 1:8-1:18 "{u|Big} Fish"
+  TitleEntry 2:1-2:34 "Author"
+    Value 2:9-2:34 "Jane {i|Doe} [[check name]]"
+  TitleEntry 3:1-4:24 "Contact"
+    Value 4:4-4:24 "{b|Acme} Productions"
+
+Document
+  Section(1) 6:1-16:12 "Act {i|One}"
+    Synopsis 8:1-8:28 "The hero [[fix]] arrives."
+    Synopsis 10:1-10:14 "Open [[note"
+    Section(2) 12:1-16:12 "Sequence /* cut */ A"
+      SceneHeading 14:1-14:17 "INT. HOUSE - DAY"
+      Action 16:1-16:12 "Bob enters."
+
+Diagnostics (1)
+  warning (incomplete) 10:8-10:10: note opened with `[[` is not closed in this element; treated as text
+
+Summary: blocks=6 errors=0 warnings=1
