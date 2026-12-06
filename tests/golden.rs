@@ -57,3 +57,8 @@ fn stage5b_dual_dialogue_and_lyrics() {
 fn stage6_inline_in_markers_and_title_page() {
     check("stage6");
 }
+
+#[test]
+fn edge_cases_diagnostics_and_fallbacks() {
+    check("edge_cases");
+}
