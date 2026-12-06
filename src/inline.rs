@@ -6,7 +6,8 @@
 
 use crate::boneyard::{Found, next_boneyard};
 use crate::diagnostics::{Diagnostic, DiagnosticKind, Severity};
-use crate::elements::{Inline, Inlines, Note, Style, TextRun};
+use crate::elements::{Inline, Inlines, Note};
+use crate::emphasis::parse_emphasis;
 use crate::source::{SourceFile, Span};
 
 const NOTE_OPEN: &str = "[[";
@@ -64,11 +65,7 @@ fn find_note_end(text: &str, open: usize, limit: usize) -> Option<usize> {
 
 fn push_text(inlines: &mut Inlines, text: &str, from: usize, to: usize) {
     if from < to {
-        inlines.push(Inline::Text(TextRun {
-            text: text[from..to].to_owned(),
-            style: Style::default(),
-            span: Span::new(from, to),
-        }));
+        parse_emphasis(text, from, to, inlines);
     }
 }
 

@@ -1,0 +1,20 @@
+file: tests/fixtures/stage4b.fountain
+bytes: 201
+lines: 12
+
+TitlePage 1:1-1:16
+  TitleEntry 1:1-1:16 "Title"
+    Value 1:8-1:16 "Emphasis"
+
+Document
+  SceneHeading 3:1-3:17 "INT. HOUSE - DAY"
+  Action 5:1-5:44 "He is {i|slowly} {b|very} {bi|truly} {u|lost}."
+  Action 7:1-7:39 "He says *not italic* and 3 * 4 = 12."
+  DialogueBlock 9:1-10:20
+    Character 9:1-9:4 "BOB"
+    Dialogue 10:1-10:20 "{bu|Stop.} Please."
+  Action 12:1-12:44 "He reads [[a *note*]] _and [[x]] more_ now."
+
+Diagnostics (0)
+
+Summary: blocks=5 errors=0 warnings=0

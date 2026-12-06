@@ -797,6 +797,51 @@ mod tests {
     }
 
     #[test]
+    fn emphasis_and_escapes_in_action() {
+        let Block::Action(action) = first_block("He *runs* \\*not\\* _fast_.\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&action.content), "He runs *not* fast.");
+        let styled: Vec<&str> = action
+            .content
+            .iter()
+            .filter_map(|inline| match inline {
+                Inline::Text(run) if run.style != crate::elements::Style::default() => {
+                    Some(run.text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(styled, ["runs", "fast"]);
+    }
+
+    #[test]
+    fn emphasis_in_dialogue() {
+        let Block::Dialogue(block) = first_block("BOB\n**Hi.**\n") else {
+            panic!("expected dialogue");
+        };
+        let [DialogueItem::Dialogue(text)] = block.body.as_slice() else {
+            panic!("expected one dialogue item");
+        };
+        assert!(matches!(
+            text.content.as_slice(),
+            [Inline::Text(run)] if run.style.bold && run.text == "Hi."
+        ));
+    }
+
+    #[test]
+    fn emphasis_never_crosses_a_line_break() {
+        let Block::Action(action) = first_block("a *b\nc* d\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&action.content), "a *b\nc* d");
+        assert!(action.content.iter().all(|inline| match inline {
+            Inline::Text(run) => run.style == crate::elements::Style::default(),
+            _ => true,
+        }));
+    }
+
+    #[test]
     fn paragraph_of_only_notes_becomes_note_blocks() {
         let doc = parse_str("[[Rewrite this.]]\n\nHe sits.\n");
         let [Block::Note(note), Block::Action(_)] = doc.blocks.as_slice() else {

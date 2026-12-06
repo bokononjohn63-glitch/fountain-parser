@@ -8,10 +8,37 @@ pub struct Style {
     pub underline: bool,
 }
 
+impl Style {
+    /// The active flags as letters, in the order `b`, `i`, `u`.
+    pub fn tag(self) -> String {
+        let mut tag = String::new();
+        if self.bold {
+            tag.push('b');
+        }
+        if self.italic {
+            tag.push('i');
+        }
+        if self.underline {
+            tag.push('u');
+        }
+        tag
+    }
+}
+
+/// Text with every tab replaced by four spaces, as the spec says for Action.
+///
+/// Run text keeps tabs as written, so consumers call this when they need
+/// the normalized form.
+pub fn expand_tabs(text: &str) -> String {
+    text.replace('\t', "    ")
+}
+
 /// A run of text sharing one style.
 ///
-/// `text` holds the content exactly as written in the source for now.
-/// `span` is the source range the run came from.
+/// `text` is the content with emphasis markers and escape backslashes
+/// removed. Tabs are kept as written. `span` is the source range the run
+/// came from. For a styled run it covers the content only. For an escaped
+/// character it includes the backslash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRun {
     pub text: String,
@@ -136,4 +163,25 @@ pub struct PageBreak {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unknown {
     pub span: Span,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_become_four_spaces() {
+        assert_eq!(expand_tabs("\ta\tb"), "    a    b");
+    }
+
+    #[test]
+    fn style_tag_lists_active_flags() {
+        let style = Style {
+            bold: true,
+            italic: false,
+            underline: true,
+        };
+        assert_eq!(style.tag(), "bu");
+        assert_eq!(Style::default().tag(), "");
+    }
 }

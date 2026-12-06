@@ -37,3 +37,8 @@ fn stage3_structure() {
 fn stage4a_notes_and_boneyard() {
     check("stage4a");
 }
+
+#[test]
+fn stage4b_emphasis() {
+    check("stage4b");
+}

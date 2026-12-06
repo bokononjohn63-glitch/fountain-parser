@@ -17,13 +17,21 @@ fn range(source: &SourceFile, span: Span) -> String {
     )
 }
 
-/// Text of an inline sequence for the tree. Notes and boneyards appear as
-/// written, so the tree shows everything in the source.
+/// Text of an inline sequence for the tree. Styled runs appear as
+/// `{tag|text}`. Notes and boneyards appear as written, so the tree shows
+/// everything in the source.
 fn display_text(source: &SourceFile, content: &[Inline]) -> String {
     let mut text = String::new();
     for inline in content {
         match inline {
-            Inline::Text(run) => text.push_str(&run.text),
+            Inline::Text(run) => {
+                let tag = run.style.tag();
+                if tag.is_empty() {
+                    text.push_str(&run.text);
+                } else {
+                    let _ = write!(text, "{{{tag}|{}}}", run.text);
+                }
+            }
             Inline::LineBreak(_) => text.push('\n'),
             Inline::Note(note) => text.push_str(source.slice(note.span)),
             Inline::Boneyard(span) => text.push_str(source.slice(*span)),

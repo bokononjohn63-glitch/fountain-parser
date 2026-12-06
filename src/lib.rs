@@ -7,6 +7,7 @@ pub mod diagnostics;
 pub mod display;
 pub mod document;
 pub mod elements;
+mod emphasis;
 mod inline;
 pub mod paragraph;
 pub mod parser;
