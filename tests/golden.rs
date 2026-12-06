@@ -52,3 +52,8 @@ fn stage5a_forced_elements() {
 fn stage5b_dual_dialogue_and_lyrics() {
     check("stage5b");
 }
+
+#[test]
+fn stage6_inline_in_markers_and_title_page() {
+    check("stage6");
+}

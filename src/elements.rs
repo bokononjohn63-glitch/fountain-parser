@@ -1,4 +1,4 @@
-use crate::source::{SourceFile, Span};
+use crate::source::Span;
 
 /// Inline emphasis state of one text run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -165,18 +165,6 @@ pub struct Parenthetical {
 pub struct DialogueText {
     pub content: Inlines,
     pub span: Span,
-}
-
-/// One unstyled text run covering `span`.
-///
-/// Placeholder until inline parsing reaches section, synopsis and title page
-/// text.
-pub(crate) fn raw_inlines(source: &SourceFile, span: Span) -> Inlines {
-    vec![Inline::Text(TextRun {
-        text: source.slice(span).to_owned(),
-        style: Style::default(),
-        span,
-    })]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

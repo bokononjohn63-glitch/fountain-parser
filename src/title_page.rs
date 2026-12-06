@@ -7,7 +7,8 @@
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind, Severity};
 use crate::document::{TitleEntry, TitlePage, TitleValue};
-use crate::elements::{Unknown, raw_inlines};
+use crate::elements::Unknown;
+use crate::inline::{Indent, parse_inlines};
 use crate::paragraph::lines_span;
 use crate::source::{SourceFile, Span};
 
@@ -61,13 +62,13 @@ pub fn parse_title_page(
                 span: Span::new(line.start, key_line.colon_end),
             };
             if let Some(value) = key_line.value {
-                push_value(source, &mut entry, value);
+                push_value(source, &mut entry, value, diagnostics);
             }
             entries.push(entry);
         } else if let (Some(value), Some(entry)) =
             (continuation_value(source, line), entries.last_mut())
         {
-            push_value(source, entry, value);
+            push_value(source, entry, value, diagnostics);
         } else {
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
@@ -88,9 +89,14 @@ pub fn parse_title_page(
     })
 }
 
-fn push_value(source: &SourceFile, entry: &mut TitleEntry, value: Span) {
+fn push_value(
+    source: &SourceFile,
+    entry: &mut TitleEntry,
+    value: Span,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     entry.values.push(TitleValue {
-        content: raw_inlines(source, value),
+        content: parse_inlines(source, &[value], Indent::Keep, diagnostics),
         span: value,
     });
     entry.span.end = value.end;
@@ -139,7 +145,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::elements::plain_text;
+    use crate::elements::{Inline, plain_text};
     use crate::paragraph::split_paragraphs;
 
     fn parse_first(text: &str) -> (SourceFile, Option<TitlePage>, Vec<Diagnostic>) {
@@ -246,5 +252,19 @@ mod tests {
         let entry = &page.entries[0];
         assert_eq!(source.slice(entry.key_span), "Title");
         assert_eq!(source.slice(entry.span), "Title:\n   A");
+    }
+
+    #[test]
+    fn values_carry_emphasis_and_notes() {
+        let (_, page, diagnostics) = parse_first("Title: _Big_ Fish [[draft]]\n");
+        let content = &page.expect("title page").entries[0].values[0].content;
+        assert_eq!(plain_text(content), "Big Fish ");
+        assert!(matches!(&content[0], Inline::Text(run) if run.style.underline));
+        assert!(matches!(content.last(), Some(Inline::Note(_))));
+        assert!(diagnostics.is_empty());
+
+        let (_, _, diagnostics) = parse_first("Title: A [[b\n");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].severity, Severity::Warning);
     }
 }
