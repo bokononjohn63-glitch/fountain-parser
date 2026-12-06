@@ -4,8 +4,12 @@
 //! only boneyards counts as blank and becomes a boneyard block. A document's
 //! first paragraph may be a title page. Within every other paragraph, leading
 //! section, synopsis and page break lines are peeled off as blocks of their
-//! own. A paragraph that holds only notes becomes one note block per note.
+//! own. A paragraph that holds only notes becomes one note block per note. A
+//! paragraph whose lines are all `>text<` becomes one centered block per line.
 //! The rest of the paragraph is classified by its first line.
+//!
+//! A first character `!`, `@`, `>` or `.` forces Action, character,
+//! transition or scene heading. The forcing character is not part of the text.
 //!
 //! Leading spaces and tabs are ignored when classifying and are left out of
 //! the text of every element except Action, which keeps them. Trailing
@@ -17,8 +21,8 @@ use crate::boneyard::unterminated;
 use crate::diagnostics::{Diagnostic, DiagnosticKind, Severity};
 use crate::document::{Block, DialogueBlock, DialogueItem, Document, Section};
 use crate::elements::{
-    Action, Boneyard, Character, DialogueText, Extension, Inline, Inlines, Note, PageBreak,
-    Parenthetical, SceneHeading, Synopsis, Transition, raw_inlines,
+    Action, Boneyard, Centered, Character, DialogueText, Extension, Inline, Inlines, Note,
+    PageBreak, Parenthetical, SceneHeading, SceneNumber, Synopsis, Transition, raw_inlines,
 };
 use crate::inline::{Indent, content_span, parse_inlines};
 use crate::paragraph::{Chunk, lines_span, split_chunks};
@@ -117,6 +121,9 @@ fn parse_paragraph(
         } else if let Some(notes) = standalone_notes(source, lines) {
             blocks.extend(notes.into_iter().map(Block::Note));
             return;
+        } else if let Some(centered) = centered_blocks(source, lines, diagnostics) {
+            blocks.extend(centered);
+            return;
         } else {
             blocks.push(classify(source, lines, diagnostics));
             return;
@@ -143,6 +150,39 @@ fn standalone_notes(source: &SourceFile, lines: &[Span]) -> Option<Vec<Note>> {
         }
     }
     Some(notes)
+}
+
+/// The text between the markers of a `>text<` line, trimmed.
+fn centered_span(source: &SourceFile, line: Span) -> Option<Span> {
+    let content = content_span(source, line);
+    let text = source.slice(content).trim_end();
+    if text.len() < 2 || !text.starts_with('>') || !text.ends_with('<') {
+        return None;
+    }
+    let inner = &text[1..text.len() - 1];
+    let lead = inner.len() - inner.trim_start().len();
+    let start = content.start + 1 + lead;
+    Some(Span::new(start, start + inner.trim().len()))
+}
+
+/// One centered block per line, if every line of the paragraph is centered.
+fn centered_blocks(
+    source: &SourceFile,
+    lines: &[Span],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Vec<Block>> {
+    let inner_spans: Vec<Span> = lines
+        .iter()
+        .map(|&line| centered_span(source, line))
+        .collect::<Option<_>>()?;
+    let mut blocks = Vec::with_capacity(lines.len());
+    for (&line, inner) in lines.iter().zip(inner_spans) {
+        blocks.push(Block::Centered(Centered {
+            content: parse_inlines(source, &[inner], Indent::Keep, diagnostics),
+            span: line,
+        }));
+    }
+    Some(blocks)
 }
 
 /// Recognizes a page break, synopsis or section line.
@@ -230,16 +270,62 @@ fn close_top(open: &mut Vec<Section>, root: &mut Vec<Block>) {
     }
 }
 
+/// The part of `line` after its first non-blank character, minus the blanks
+/// that follow it. Used after a one-byte forcing marker.
+fn after_marker(source: &SourceFile, line: Span) -> Span {
+    let rest = Span::new(content_span(source, line).start + 1, line.end);
+    content_span(source, rest)
+}
+
 fn classify(source: &SourceFile, lines: &[Span], diagnostics: &mut Vec<Diagnostic>) -> Block {
-    let raw = source.slice(content_span(source, lines[0]));
+    let content = content_span(source, lines[0]);
+    let raw = source.slice(content);
     let first = raw.trim_end();
 
-    if is_scene_heading(first) {
-        if lines.len() == 1 {
-            return Block::SceneHeading(SceneHeading {
-                content: parse_inlines(source, lines, Indent::Ignore, diagnostics),
+    if first.starts_with('!') {
+        let mut spans = lines.to_vec();
+        spans[0] = Span::new(content.start + 1, lines[0].end);
+        return Block::Action(Action {
+            content: parse_inlines(source, &spans, Indent::Keep, diagnostics),
+            span: lines_span(lines),
+        });
+    }
+
+    if first.starts_with('@') {
+        let character = parse_character(source, lines[0], true).filter(|_| lines.len() > 1);
+        return match character {
+            Some(character) => {
+                Block::Dialogue(dialogue_block(source, lines, character, diagnostics))
+            }
+            None => Block::Action(action(source, lines, diagnostics)),
+        };
+    }
+
+    if first.starts_with('>') {
+        return if lines.len() == 1 {
+            Block::Transition(Transition {
+                content: parse_inlines(
+                    source,
+                    &[after_marker(source, lines[0])],
+                    Indent::Keep,
+                    diagnostics,
+                ),
                 span: lines_span(lines),
-            });
+            })
+        } else {
+            Block::Action(action(source, lines, diagnostics))
+        };
+    }
+
+    let forced_heading = is_forced_scene_heading(first);
+    if forced_heading || is_scene_heading(first) {
+        if lines.len() == 1 {
+            let text = if forced_heading {
+                after_marker(source, lines[0])
+            } else {
+                content
+            };
+            return Block::SceneHeading(scene_heading(source, text, lines[0], diagnostics));
         }
         diagnostics.push(Diagnostic {
             severity: Severity::Warning,
@@ -263,7 +349,7 @@ fn classify(source: &SourceFile, lines: &[Span], diagnostics: &mut Vec<Diagnosti
         };
     }
 
-    match parse_character(source, lines[0]) {
+    match parse_character(source, lines[0], false) {
         Some(character) => Block::Dialogue(dialogue_block(source, lines, character, diagnostics)),
         None => Block::Action(action(source, lines, diagnostics)),
     }
@@ -274,6 +360,51 @@ fn action(source: &SourceFile, lines: &[Span], diagnostics: &mut Vec<Diagnostic>
         content: parse_inlines(source, lines, Indent::Keep, diagnostics),
         span: lines_span(lines),
     }
+}
+
+/// Builds a scene heading from its text span, which excludes any forcing `.`.
+fn scene_heading(
+    source: &SourceFile,
+    text: Span,
+    line: Span,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> SceneHeading {
+    let (heading, number) = split_scene_number(source, text);
+    SceneHeading {
+        content: parse_inlines(source, &[heading], Indent::Keep, diagnostics),
+        number,
+        span: line,
+    }
+}
+
+/// Splits a trailing `#number#` off a heading.
+///
+/// The number is alphanumerics, dashes and periods, and follows a space or
+/// tab. Without a number, the span comes back unchanged.
+fn split_scene_number(source: &SourceFile, span: Span) -> (Span, Option<SceneNumber>) {
+    let trimmed = source.slice(span).trim_end();
+    let Some(body) = trimmed.strip_suffix('#') else {
+        return (span, None);
+    };
+    let Some(open) = body.rfind('#') else {
+        return (span, None);
+    };
+    let id = &body[open + 1..];
+    let before = &body[..open];
+    let valid = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '.'))
+        && before.ends_with([' ', '\t']);
+    if !valid {
+        return (span, None);
+    }
+    let heading = Span::new(span.start, span.start + before.trim_end().len());
+    let number = SceneNumber {
+        text: id.to_owned(),
+        span: Span::new(span.start + open, span.start + trimmed.len()),
+    };
+    (heading, Some(number))
 }
 
 /// True if the text has an uppercase letter and no lowercase letters.
@@ -292,6 +423,15 @@ fn is_scene_heading(line: &str) -> bool {
     })
 }
 
+/// A single `.` followed by a letter or digit.
+///
+/// Expects a line without leading whitespace.
+fn is_forced_scene_heading(line: &str) -> bool {
+    line.strip_prefix('.')
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(char::is_alphanumeric)
+}
+
 /// Uppercase text ending exactly in `TO:`.
 ///
 /// Expects a line without leading whitespace. Trailing spaces after the colon
@@ -305,13 +445,22 @@ fn is_parenthetical(text: &str) -> bool {
     text.starts_with('(') && text.ends_with(')')
 }
 
-/// Parses a cue line: an uppercase name followed only by `(...)` groups.
-fn parse_character(source: &SourceFile, line: Span) -> Option<Character> {
+/// Parses a cue line: a name followed only by `(...)` groups.
+///
+/// An unforced name must be uppercase. A forced cue starts with `@` and may
+/// have any non-empty name.
+fn parse_character(source: &SourceFile, line: Span, forced: bool) -> Option<Character> {
     let content = content_span(source, line);
     let text = source.slice(content).trim_end();
-    let name_end = text.find('(').unwrap_or(text.len());
-    let name = text[..name_end].trim_end();
-    if !is_uppercase_text(name) {
+    let marker = usize::from(forced);
+    let name_end = text.find('(').unwrap_or(text.len()).max(marker);
+    let name = text[marker..name_end].trim();
+    let valid = if forced {
+        !name.is_empty()
+    } else {
+        is_uppercase_text(name)
+    };
+    if !valid {
         return None;
     }
 
@@ -386,7 +535,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::elements::plain_text;
+    use crate::elements::{Style, plain_text};
 
     fn parse_str(text: &str) -> Document {
         parse(SourceFile::new(
@@ -806,9 +955,7 @@ mod tests {
             .content
             .iter()
             .filter_map(|inline| match inline {
-                Inline::Text(run) if run.style != crate::elements::Style::default() => {
-                    Some(run.text.as_str())
-                }
+                Inline::Text(run) if run.style != Style::default() => Some(run.text.as_str()),
                 _ => None,
             })
             .collect();
@@ -836,7 +983,7 @@ mod tests {
         };
         assert_eq!(plain_text(&action.content), "a *b\nc* d");
         assert!(action.content.iter().all(|inline| match inline {
-            Inline::Text(run) => run.style == crate::elements::Style::default(),
+            Inline::Text(run) => run.style == Style::default(),
             _ => true,
         }));
     }
@@ -870,5 +1017,143 @@ mod tests {
         assert_eq!(doc.diagnostics[0].severity, Severity::Warning);
         assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::Incomplete);
         assert_eq!(doc.source.slice(doc.diagnostics[0].span), "[[");
+    }
+
+    #[test]
+    fn forced_scene_heading_needs_a_letter_or_digit_after_the_dot() {
+        let Block::SceneHeading(heading) = first_block(".SNIPER SCOPE POV\n") else {
+            panic!("expected scene heading");
+        };
+        assert_eq!(plain_text(&heading.content), "SNIPER SCOPE POV");
+        assert!(matches!(first_block(".5 miles\n"), Block::SceneHeading(_)));
+        for text in ["..\n", "...\n", ". x\n", ".\n"] {
+            assert!(matches!(first_block(text), Block::Action(_)), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn forced_heading_in_a_longer_paragraph_is_action_with_a_warning() {
+        let doc = parse_str(".A PLACE\nHe waits.\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        assert_eq!(plain_text(&action.content), ".A PLACE\nHe waits.");
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::Ambiguous);
+    }
+
+    #[test]
+    fn forced_action_drops_only_the_bang() {
+        let doc = parse_str("!INT. NOT A HEADING\n");
+        let [Block::Action(action)] = doc.blocks.as_slice() else {
+            panic!("expected one action");
+        };
+        assert_eq!(plain_text(&action.content), "INT. NOT A HEADING");
+        assert_eq!(doc.source.slice(action.span), "!INT. NOT A HEADING");
+
+        let Block::Action(spaced) = first_block("!  keep\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&spaced.content), "  keep");
+
+        let Block::Action(cue) = first_block("!BOB\nHi.\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&cue.content), "BOB\nHi.");
+
+        assert!(matches!(first_block("!CUT TO:\n"), Block::Action(_)));
+    }
+
+    #[test]
+    fn forced_character_allows_any_case_and_extensions() {
+        let Block::Dialogue(block) = first_block("@McCLANE\nYippee.\n") else {
+            panic!("expected dialogue");
+        };
+        assert_eq!(block.character.name, "McCLANE");
+        assert!(block.character.extensions.is_empty());
+
+        let doc = parse_str("@Bob (V.O.)\nHi.\n");
+        let [Block::Dialogue(block)] = doc.blocks.as_slice() else {
+            panic!("expected dialogue");
+        };
+        assert_eq!(block.character.name, "Bob");
+        assert_eq!(block.character.extensions[0].text, "V.O.");
+        assert_eq!(doc.source.slice(block.character.span), "@Bob (V.O.)");
+
+        let Block::Action(alone) = first_block("@BOB\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&alone.content), "@BOB");
+    }
+
+    #[test]
+    fn forced_transition_drops_the_arrow() {
+        let Block::Transition(transition) = first_block("> FADE OUT.\n") else {
+            panic!("expected transition");
+        };
+        assert_eq!(plain_text(&transition.content), "FADE OUT.");
+
+        let Block::Action(two_lines) = first_block("> a\nb\n") else {
+            panic!("expected action");
+        };
+        assert_eq!(plain_text(&two_lines.content), "> a\nb");
+    }
+
+    #[test]
+    fn centered_lines_become_one_block_each() {
+        let doc = parse_str(">THE END<\n");
+        let [Block::Centered(centered)] = doc.blocks.as_slice() else {
+            panic!("expected one centered block");
+        };
+        let [Inline::Text(run)] = centered.content.as_slice() else {
+            panic!("expected one run");
+        };
+        assert_eq!(doc.source.slice(run.span), "THE END");
+        assert_eq!(doc.source.slice(centered.span), ">THE END<");
+
+        let doc = parse_str("> a <\n> b <\n");
+        let [Block::Centered(a), Block::Centered(b)] = doc.blocks.as_slice() else {
+            panic!("expected two centered blocks");
+        };
+        assert_eq!(plain_text(&a.content), "a");
+        assert_eq!(plain_text(&b.content), "b");
+
+        assert!(matches!(first_block(">a<\nb\n"), Block::Action(_)));
+        assert!(matches!(first_block("> a\n"), Block::Transition(_)));
+    }
+
+    #[test]
+    fn scene_number_is_split_off_the_heading() {
+        let doc = parse_str("INT. A - DAY #1A#\n");
+        let [Block::SceneHeading(heading)] = doc.blocks.as_slice() else {
+            panic!("expected scene heading");
+        };
+        assert_eq!(plain_text(&heading.content), "INT. A - DAY");
+        let number = heading.number.as_ref().expect("scene number");
+        assert_eq!(number.text, "1A");
+        assert_eq!(doc.source.slice(number.span), "#1A#");
+
+        let doc = parse_str(".A PLACE #2-b.#\n");
+        let [Block::SceneHeading(heading)] = doc.blocks.as_slice() else {
+            panic!("expected scene heading");
+        };
+        assert_eq!(plain_text(&heading.content), "A PLACE");
+        assert_eq!(heading.number.as_ref().expect("number").text, "2-b.");
+    }
+
+    #[test]
+    fn malformed_scene_numbers_stay_in_the_heading() {
+        for text in [
+            "INT. A #1 2#\n",
+            "INT. A#1#\n",
+            "INT. A ##\n",
+            "INT. A #1\n",
+        ] {
+            let Block::SceneHeading(heading) = first_block(text) else {
+                panic!("expected scene heading for {text:?}");
+            };
+            assert!(heading.number.is_none(), "{text:?}");
+            assert_eq!(plain_text(&heading.content), text.trim_end(), "{text:?}");
+        }
     }
 }
