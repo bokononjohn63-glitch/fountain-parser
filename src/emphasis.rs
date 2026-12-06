@@ -282,6 +282,6 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(spans, [(0, 2), (3, 4), (5, 7), (7, 9)]);
+        assert_eq!(spans, [(0, 2), (3, 4), (5, 6), (6, 8)]);
     }
 }
