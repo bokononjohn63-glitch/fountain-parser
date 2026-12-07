@@ -1,6 +1,6 @@
 //! The document and its block structure.
 
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::elements::{
     Action, Boneyard, Centered, Character, DialogueText, Inlines, Lyric, Note, PageBreak,
     Parenthetical, SceneHeading, Synopsis, Transition, Unknown,
@@ -13,6 +13,31 @@ pub struct Document {
     pub title_page: Option<TitlePage>,
     pub blocks: Vec<Block>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Document {
+    /// The number of blocks at every nesting level.
+    pub fn block_count(&self) -> usize {
+        count_blocks(&self.blocks)
+    }
+
+    /// The number of diagnostics with the given severity.
+    pub fn diagnostic_count(&self, severity: Severity) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == severity)
+            .count()
+    }
+}
+
+fn count_blocks(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Section(section) => 1 + count_blocks(&section.children),
+            _ => 1,
+        })
+        .sum()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

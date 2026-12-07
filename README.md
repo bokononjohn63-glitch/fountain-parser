@@ -20,6 +20,36 @@ The program prints the file info, a document tree with `line:col` ranges, the di
 | 1 | Parsed, but at least one Error diagnostic. |
 | 2 | Usage error, unreadable file, or invalid UTF-8 (the message gives the byte offset). |
 
+## JSON output
+
+```powershell
+cargo run -- --json path\to\file.fountain
+```
+
+The program prints one line of JSON and a newline instead of the tree. The flag may come before or after the path. Exit codes are the same. Errors still go to stderr as text. To read the output, pipe it through a formatter such as `python -m json.tool`.
+
+The library function is `fountain_parser::json::to_json(&Document)`. The library has no dependencies. The output is about 30 times the size of the source, because every node carries a full span.
+
+Top-level fields: `version` (currently 1), `file` (`path`, `bytes`, `lines`), `title_page` (an object or `null`), `blocks`, `diagnostics` and `summary` (`blocks`, `errors`, `warnings`).
+
+Every node has a `type` and a `span`. A span has the byte offsets `start` and `end` (end exclusive) and the 1-based `start_line`, `start_column`, `end_line` and `end_column`. Columns count Unicode characters. An absent optional value is `null`.
+
+| Block `type` | Other fields |
+|--------------|--------------|
+| `scene_heading` | `content`, `number` (`null` or `{text, span}`) |
+| `action`, `centered`, `transition`, `lyric`, `synopsis` | `content` |
+| `dialogue` | `character`, `body` |
+| `dual_dialogue` | `first`, `second` (both `dialogue` objects) |
+| `section` | `level`, `heading`, `heading_span`, `children` |
+| `note` | `text` |
+| `page_break`, `boneyard` | none |
+
+- `content` and `heading` are lists of inline nodes: `text` (`text` and `style` with `bold`, `italic`, `underline`), `line_break`, `note` (`text`) and `boneyard`.
+- `character` has `name`, `extensions` (a list of `{text, span}`), `dual_marker` (a span or `null`) and `span`.
+- `body` is a list of `parenthetical` and `dialogue` nodes, each with `content`.
+- `title_page` has `entries` (each with `key`, `key_span`, `values` and `span`), `unrecognized` (a list of `{span}`) and `span`. Each value has `content` and `span`.
+- Each diagnostic has `severity` (`error` or `warning`), `kind` (`malformed`, `incomplete` or `ambiguous`), `message` and `span`.
+
 ## Sample output
 
 Input (`tests/fixtures/stage2.fountain`):
@@ -92,6 +122,7 @@ Styled text runs print as `{bi|text}`. The flags are `b` bold, `i` italic, `u` u
 | `parser/tests.rs` | Unit tests for `parser.rs`. | test only |
 | `title_page.rs` | Title page parsing. | public |
 | `display.rs` | Renders the tree for the binary and the golden tests. | public |
+| `json.rs` | `to_json(&Document) -> String`. Compact JSON with spans and positions. | public |
 | `main.rs` | The thin binary. | n/a |
 
 Parse flow: report unterminated boneyards, split chunks, try the title page on the first paragraph, then for each paragraph peel marker lines, notes and centered lines, classify the rest, and finally nest sections.
@@ -197,6 +228,17 @@ The spec is the authority, not any particular screenplay.
 | T4 | A malformed title line becomes `Unknown` plus a Warning (Malformed). | Recoverable parse. | unit `malformed_lines_are_kept_as_unrecognized` |
 | T5 | `> FADE IN:` at the top is a transition, not a title page. | A title page needs `key: value`. | unit `fade_in_is_not_a_title_page` |
 
+### JSON output
+
+| ID | Decision | Reason | Proof |
+|----|----------|--------|-------|
+| J1 | The writer is hand-written and the library has no dependencies. `serde_json` is a dev-dependency used only by tests. | Std-only is a project rule. The AST holds only byte spans, so a derived serializer could not produce line and column anyway. | `tests/json_output.rs` |
+| J2 | The output is compact: one line and a trailing newline. | Smaller output. A formatter makes it readable. | unit `minimal_document_has_the_documented_layout` |
+| J3 | Every span carries byte offsets and 1-based line and column. Columns count Unicode characters. | Consumers get positions without rereading the file. | `tests/json_output.rs` (`spans_agree_with_the_source`) |
+| J4 | The top level has `version`, currently 1. | Consumers can detect a layout change. | unit `minimal_document_has_the_documented_layout` |
+| J5 | Every node has a snake_case `type`. An absent optional value is `null`, never omitted. | Stable keys for consumers. | unit `absent_optional_values_are_null` |
+| J6 | `--json` selects JSON. The tree stays the default. Exit codes and stderr messages do not change. | The Python app runs one subprocess and reads stdout. | checked by hand |
+
 ### Diagnostics
 
 | ID | Decision | Reason | Proof |
@@ -237,6 +279,10 @@ Fixture rules:
 
 Golden tests check the rendered tree and diagnostics. They do not check exit codes.
 
+`tests/invariants.rs` checks spans, nesting and ordering on every fixture, on CRLF variants, on every prefix and on seeded random mutations. Set `FOUNTAIN_REAL` to the path of a larger file to include it.
+
+`tests/json_output.rs` parses the JSON of every fixture with `serde_json` and checks the layout and every span against the source.
+
 ## Limitations and non-goals
 
-Out of scope for now: JSON output, stdin, CLI options, analysis, Python bindings, editor integration and an LSP server.
+Out of scope for now: stdin, CLI options other than `--json`, analysis, Python bindings, editor integration and an LSP server.

@@ -148,17 +148,6 @@ impl Renderer<'_> {
     }
 }
 
-/// Counts blocks at every nesting level.
-fn count_blocks(blocks: &[Block]) -> usize {
-    blocks
-        .iter()
-        .map(|block| match block {
-            Block::Section(section) => 1 + count_blocks(&section.children),
-            _ => 1,
-        })
-        .sum()
-}
-
 /// Renders file information, the document tree, diagnostics and a summary.
 pub fn render(document: &Document) -> String {
     let source = &document.source;
@@ -198,19 +187,12 @@ pub fn render(document: &Document) -> String {
         );
     }
 
-    let count = |severity: Severity| {
-        document
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == severity)
-            .count()
-    };
     let _ = writeln!(
         renderer.out,
         "\nSummary: blocks={} errors={} warnings={}",
-        count_blocks(&document.blocks),
-        count(Severity::Error),
-        count(Severity::Warning)
+        document.block_count(),
+        document.diagnostic_count(Severity::Error),
+        document.diagnostic_count(Severity::Warning)
     );
     renderer.out
 }

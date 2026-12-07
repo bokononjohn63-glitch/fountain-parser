@@ -9,6 +9,7 @@ pub mod document;
 pub mod elements;
 mod emphasis;
 mod inline;
+pub mod json;
 pub mod paragraph;
 pub mod parser;
 pub mod source;
