@@ -30,9 +30,9 @@ The program prints one line of JSON and a newline instead of the tree. The flag 
 
 The library function is `fountain_parser::json::to_json(&Document)`. The library has no dependencies. The output is about 30 times the size of the source, because every node carries a full span.
 
-Top-level fields: `version` (currently 1), `file` (`path`, `bytes`, `lines`), `title_page` (an object or `null`), `blocks`, `diagnostics` and `summary` (`blocks`, `errors`, `warnings`).
+Top-level fields: `version` (currently 1), `file` (`path`, `bytes`, `lines`, `bom`), `title_page` (an object or `null`), `blocks`, `diagnostics` and `summary` (`blocks`, `errors`, `warnings`).
 
-Every node has a `type` and a `span`. A span has the byte offsets `start` and `end` (end exclusive) and the 1-based `start_line`, `start_column`, `end_line` and `end_column`. Columns count Unicode characters. An absent optional value is `null`.
+`bytes` counts the text after a leading byte-order mark, and `bom` tells whether the file had one. Every node has a `type` and a `span`. A span has the byte offsets `start` and `end` (end exclusive) and the 1-based `start_line`, `start_column`, `end_line` and `end_column`. Columns count Unicode characters. An absent optional value is `null`.
 
 | Block `type` | Other fields |
 |--------------|--------------|
@@ -147,6 +147,7 @@ Where the spec is silent, these defaults apply:
 - Title page keys use letters, digits, spaces, `-` and `_`. They are case-insensitive. Duplicates are kept. Bad lines become `Unknown` plus a warning.
 - A second `^` block after a completed dual pair is ordinary dialogue plus a warning.
 - Invalid UTF-8 stops at load.
+- A leading UTF-8 byte-order mark is removed when the source is created. Offsets count from the text after it.
 
 The spec is the authority, not any particular screenplay.
 
@@ -163,6 +164,7 @@ The spec is the authority, not any particular screenplay.
 | A3 | A section's span covers its last descendant. | Consumers can fold a section by span. | `stage3`; unit `section_span_covers_its_last_descendant` |
 | A4 | Skipped heading levels attach to the nearest shallower section. | No orphan sections. | unit `skipped_levels_attach_to_the_nearest_shallower_section` |
 | A5 | Each node has only a byte span. | Smaller nodes. Line and column come from `SourceFile`. | `source` unit tests |
+| A6 | A leading UTF-8 byte-order mark is removed when the source is created. Offsets count from the text after it. The tree prints `bom: yes` and the JSON has `file.bom`. | Editors and Python's `utf-8-sig` see the text without it. Left in, it breaks the title page and the first heading. | `tests/bom.rs` |
 
 ### Boneyards and notes
 
@@ -282,6 +284,8 @@ Golden tests check the rendered tree and diagnostics. They do not check exit cod
 `tests/invariants.rs` checks spans, nesting and ordering on every fixture, on CRLF variants, on every prefix and on seeded random mutations. Set `FOUNTAIN_REAL` to the path of a larger file to include it.
 
 `tests/json_output.rs` parses the JSON of every fixture with `serde_json` and checks the layout and every span against the source.
+
+`tests/bom.rs` checks that a leading byte-order mark is removed, reported and does not change the tree.
 
 ## Limitations and non-goals
 

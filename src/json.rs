@@ -293,6 +293,7 @@ pub fn to_json(document: &Document) -> String {
                 ("path", string(&source.path().to_string_lossy())),
                 ("bytes", number(source.text().len())),
                 ("lines", number(source.line_count())),
+                ("bom", Value::Bool(source.has_bom())),
             ]),
         ),
         (
@@ -365,7 +366,7 @@ mod tests {
             r#"{"start":0,"end":3,"start_line":1,"start_column":1,"end_line":1,"end_column":4}"#;
         let expected = format!(
             concat!(
-                r#"{{"version":1,"file":{{"path":"t.fountain","bytes":4,"lines":1}},"#,
+                r#"{{"version":1,"file":{{"path":"t.fountain","bytes":4,"lines":1,"bom":false}},"#,
                 r#""title_page":null,"blocks":[{{"type":"action","content":[{{"type":"text","#,
                 r#""text":"Hi.","style":{{"bold":false,"italic":false,"underline":false}},"#,
                 r#""span":{span}}}],"span":{span}}}],"diagnostics":[],"#,
