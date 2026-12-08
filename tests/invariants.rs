@@ -238,8 +238,9 @@ fn check(text: &str) -> Result<(), String> {
     }));
     let document = parsed.map_err(|_| "the parser or the renderer panicked".to_owned())?;
 
+    // Offsets count from the text after a leading byte-order mark.
     let mut checker = Checker {
-        text,
+        text: text.strip_prefix('\u{feff}').unwrap_or(text),
         problems: Vec::new(),
     };
     checker.document(&document);

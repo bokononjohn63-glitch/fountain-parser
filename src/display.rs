@@ -159,6 +159,9 @@ pub fn render(document: &Document) -> String {
     let _ = writeln!(renderer.out, "file: {}", source.path().display());
     let _ = writeln!(renderer.out, "bytes: {}", source.text().len());
     let _ = writeln!(renderer.out, "lines: {}", source.line_count());
+    if source.has_bom() {
+        let _ = writeln!(renderer.out, "bom: yes");
+    }
 
     if let Some(page) = &document.title_page {
         renderer.out.push('\n');

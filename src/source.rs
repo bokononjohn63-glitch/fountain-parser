@@ -1,5 +1,8 @@
 use std::path::{Path, PathBuf};
 
+/// The UTF-8 byte-order mark.
+const BOM: char = '\u{feff}';
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
@@ -28,10 +31,18 @@ pub struct SourceFile {
     path: PathBuf,
     text: String,
     line_starts: Vec<usize>,
+    bom: bool,
 }
 
 impl SourceFile {
-    pub fn new(path: PathBuf, text: String) -> Self {
+    /// Creates a source from `text`. A leading UTF-8 byte-order mark is
+    /// removed: every offset counts from the text after it, and `has_bom`
+    /// reports that it was there.
+    pub fn new(path: PathBuf, mut text: String) -> Self {
+        let bom = text.starts_with(BOM);
+        if bom {
+            text.drain(..BOM.len_utf8());
+        }
         let mut line_starts = vec![0];
         for (index, byte) in text.bytes().enumerate() {
             if byte == b'\n' {
@@ -42,11 +53,17 @@ impl SourceFile {
             path,
             text,
             line_starts,
+            bom,
         }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the original text started with a byte-order mark.
+    pub fn has_bom(&self) -> bool {
+        self.bom
     }
 
     pub fn text(&self) -> &str {
