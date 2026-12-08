@@ -20,8 +20,38 @@ impl Span {
     }
 }
 
+/// A 1-based line and column. Columns count Unicode characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// The unit that a column counts, as editor protocols define it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ColumnUnit {
+    /// UTF-8 bytes.
+    Utf8,
+    /// UTF-16 code units. The language server protocol requires this one.
+    Utf16,
+    /// Unicode scalar values.
+    Utf32,
+}
+
+impl ColumnUnit {
+    fn width(self, ch: char) -> usize {
+        match self {
+            ColumnUnit::Utf8 => ch.len_utf8(),
+            ColumnUnit::Utf16 => ch.len_utf16(),
+            ColumnUnit::Utf32 => 1,
+        }
+    }
+}
+
+/// A 0-based line and column. The caller chooses the unit of the column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineColumn {
     pub line: usize,
     pub column: usize,
 }
@@ -57,6 +87,12 @@ impl SourceFile {
         }
     }
 
+    /// Creates a source that has no path, such as an editor buffer.
+    /// A leading byte-order mark is removed, as in `new`.
+    pub fn from_text(text: impl Into<String>) -> Self {
+        SourceFile::new(PathBuf::new(), text.into())
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -80,22 +116,29 @@ impl SourceFile {
 
     pub fn lines(&self) -> impl Iterator<Item = Span> + '_ {
         let len = self.text.len();
-        let bytes = self.text.as_bytes();
         self.line_starts
             .iter()
             .enumerate()
             .filter(move |&(_, &start)| start < len)
-            .map(move |(index, &start)| {
-                let next = self.line_starts.get(index + 1).copied().unwrap_or(len);
-                let mut end = next;
-                if end > start && bytes[end - 1] == b'\n' {
-                    end -= 1;
-                    if end > start && bytes[end - 1] == b'\r' {
-                        end -= 1;
-                    }
-                }
-                Span::new(start, end)
-            })
+            .map(move |(index, &start)| Span::new(start, self.line_content_end(index)))
+    }
+
+    /// The end of line `index`, before its terminator.
+    fn line_content_end(&self, index: usize) -> usize {
+        let bytes = self.text.as_bytes();
+        let start = self.line_starts[index];
+        let mut end = self
+            .line_starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(bytes.len());
+        if end > start && bytes[end - 1] == b'\n' {
+            end -= 1;
+            if end > start && bytes[end - 1] == b'\r' {
+                end -= 1;
+            }
+        }
+        end
     }
 
     pub fn position(&self, offset: usize) -> Position {
@@ -106,6 +149,44 @@ impl SourceFile {
             line: line_index + 1,
             column,
         }
+    }
+
+    /// The 0-based line and column of `offset`, with the column counted in
+    /// `unit`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `offset` is past the end of the text or not on a character
+    /// boundary. Offsets from spans never are.
+    pub fn line_column(&self, offset: usize, unit: ColumnUnit) -> LineColumn {
+        let line = self.line_starts.partition_point(|&start| start <= offset) - 1;
+        let column = self.text[self.line_starts[line]..offset]
+            .chars()
+            .map(|ch| unit.width(ch))
+            .sum();
+        LineColumn { line, column }
+    }
+
+    /// The byte offset of a 0-based line and column, with the column counted
+    /// in `unit`.
+    ///
+    /// A column past the end of the line gives the end of the line, before
+    /// its terminator. Returns `None` if the line does not exist or the
+    /// column lies inside a character.
+    pub fn offset_at(&self, position: LineColumn, unit: ColumnUnit) -> Option<usize> {
+        let start = *self.line_starts.get(position.line)?;
+        let end = self.line_content_end(position.line);
+        let mut column = 0;
+        for (index, ch) in self.text[start..end].char_indices() {
+            if column == position.column {
+                return Some(start + index);
+            }
+            column += unit.width(ch);
+            if column > position.column {
+                return None;
+            }
+        }
+        Some(end)
     }
 }
 

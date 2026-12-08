@@ -165,6 +165,8 @@ The spec is the authority, not any particular screenplay.
 | A4 | Skipped heading levels attach to the nearest shallower section. | No orphan sections. | unit `skipped_levels_attach_to_the_nearest_shallower_section` |
 | A5 | Each node has only a byte span. | Smaller nodes. Line and column come from `SourceFile`. | `source` unit tests |
 | A6 | A leading UTF-8 byte-order mark is removed when the source is created. Offsets count from the text after it. The tree prints `bom: yes` and the JSON has `file.bom`. | Editors and Python's `utf-8-sig` see the text without it. Left in, it breaks the title page and the first heading. | `tests/bom.rs` |
+| A7 | `SourceFile::line_column` and `offset_at` convert between byte offsets and 0-based line and column in UTF-8, UTF-16 or UTF-32 units. A column past the end of a line gives the line end. A column inside a character gives `None`. | Editor protocols such as LSP count columns in a negotiated unit, and UTF-16 is the default. The tree's `Position` counts characters, which is neither. | `tests/positions.rs` |
+| A8 | `SourceFile::from_text` creates a source with no path. | An editor buffer has no file. | `tests/positions.rs` |
 
 ### Boneyards and notes
 
@@ -286,6 +288,8 @@ Golden tests check the rendered tree and diagnostics. They do not check exit cod
 `tests/json_output.rs` parses the JSON of every fixture with `serde_json` and checks the layout and every span against the source.
 
 `tests/bom.rs` checks that a leading byte-order mark is removed, reported and does not change the tree.
+
+`tests/positions.rs` checks that every offset in every fixture, in CRLF variants and in text with multibyte characters round-trips through `line_column` and `offset_at` in all three units.
 
 ## Limitations and non-goals
 
